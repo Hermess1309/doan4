@@ -1,34 +1,142 @@
 # P2P File Transfer
 
-Đồ án 4: **Ứng dụng truyền tải tệp tin ngang hàng đa nền tảng bảo mật mã hóa đầu cuối** bằng Java 21, Java Swing + FlatLaf và Mutual TLS 1.3. Repository chính thức: [Hermess1309/doan4](https://github.com/Hermess1309/doan4).
+**Ứng dụng truyền tải tệp tin ngang hàng đa nền tảng bảo mật mã hóa đầu cuối**
 
-## Tính năng hiện có
+Đồ án Cơ sở 4 — Trường Đại học Công nghệ Thông tin và Truyền thông Việt – Hàn (VKU)
 
-- **Mã hóa đầu cuối & Xác thực hai chiều (Mutual TLS 1.3):** Mỗi thiết bị tự sinh cặp khóa và chứng chỉ PKCS#12 độc lập; hai peer đối chiếu và pin toàn bộ chuỗi **SHA-256 fingerprint** trước khi mở phiên truyền tệp (không trust-all, không mật mã tự chế).
-- **Truyền tệp tin đơn an toàn (Streaming):** Truyền trực tiếp theo luồng qua TCP socket, kiểm tra toàn vẹn **SHA-256** nguồn/đích, xác nhận thủ công phía nhận (accept/reject), chống ghi đè tệp tồn tại (**no-overwrite**) và tự dọn tệp tạm khi hủy hoặc mất kết nối đột ngột.
-- **Hai chế độ kết nối:**
-  - **Direct LAN (P2P trực tiếp):** Kết nối thẳng qua IP và cổng TCP trong mạng nội bộ.
-  - **Relay Server (P2R1):** Ghép nối qua mã ngắn hạn (`create-pair` / `join-pair`, có TTL, giới hạn phiên và rate-limit); relay chỉ chuyển tiếp byte mù và **không** thể giải mã nội dung TLS 1.3 giữa hai peer.
-- **Ứng dụng Desktop (Java Swing + FlatLaf 3.5.4):** Giao diện đầy đủ gồm 4 khu vực (*Tổng quan*, *Thiết bị & Mạng LAN/Relay*, *Bảo mật vân tay SHA-256*, *Tiến trình truyền tải*), bảo vệ thư mục danh tính theo cơ chế **fail-closed** (POSIX `0700`/`0600` trên Linux và kiểm tra ACL trên Windows).
-- **CLI độc lập:** Hỗ trợ đầy đủ `fingerprint`, `receive`, `send`, `relay-server`, `relay-receive`, `relay-send` cho kiểm thử và vận hành Relay Server.
+![Java](https://img.shields.io/badge/Java-21-orange)
+![Gradle](https://img.shields.io/badge/Gradle-9.2.1-02303A)
+![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Ubuntu%20Linux-blue)
+![Security](https://img.shields.io/badge/Security-Mutual%20TLS%201.3%20%2B%20SHA--256-green)
 
-## Nền tảng & Trạng thái kiểm thử
+---
 
-- **Nền tảng mục tiêu:** Windows 10/11 và Ubuntu Linux (Java 21). macOS không thuộc phạm vi bắt buộc.
-- **Kiểm thử đã hoàn tất:**
-  - Bộ kiểm thử tự động 6 module trên Windows 11, Ubuntu 24.04.5 LTS và GitHub Actions CI (`windows-latest`, `ubuntu-latest`).
-  - Nghiệm thu thực tế giữa **hai cửa sổ Swing GUI** Windows 11 ↔ Ubuntu 24.04.5 LTS trên mạng ảo VMware NAT cho cả **Direct LAN** và **Relay**, khớp 100% SHA-256 nguồn/đích cùng các kịch bản sai fingerprint, reject, no-overwrite, hủy kết nối và mất kết nối đột ngột.
-- **Giới hạn hiện tại:**
-  - Chưa triển khai **Resume/Pause truyền tệp dở (M4)** và tự động phát hiện thiết bị LAN (**LAN discovery**).
-  - **Relay qua Public Internet (VPS công cộng):** Chưa kiểm thử do chưa có hạ tầng VPS có IPv4 công cộng (`NOT TESTED — INFRASTRUCTURE REQUIRED`).
+## Thông tin đồ án
 
-## Yêu cầu môi trường
+- **Trường:** Trường Đại học Công nghệ Thông tin và Truyền thông Việt – Hàn (VKU) — Đại học Đà Nẵng
+- **Khoa:** Khoa Khoa học máy tính
+- **Tên đề tài:** Xây dựng ứng dụng truyền tải tệp tin ngang hàng đa nền tảng bảo mật mã hóa đầu cuối
+- **Sinh viên thực hiện:**
+  - Đoàn Thanh Huy — Lớp `24SE1`
+  - Nguyễn Thành Nhân — Lớp `24SE2`
+- **Giảng viên hướng dẫn:** ThS. Đỗ Công Đức
 
-Cài **JDK 21** đầy đủ (có `keytool`, ví dụ Eclipse Temurin 21 trên Windows hoặc `openjdk-21-jdk` trên Ubuntu), đặt `JAVA_HOME` tới thư mục JDK và đưa `JAVA_HOME/bin` vào `PATH`. Không cần cài Gradle toàn hệ thống; Gradle Wrapper (`9.2.1`) sẽ tự tải ở lần chạy đầu.
+---
 
-Build khóa Java toolchain và `--release` ở phiên bản **21**; không tự tải JDK và không hardcode đường dẫn JDK cục bộ vào script build.
+## Tài liệu nộp đồ án
 
-## Build và chạy trên Windows (PowerShell)
+| Tài liệu | Định dạng | Đường dẫn |
+| --- | --- | --- |
+| **Báo cáo Đồ án Cơ sở 4** | DOCX | [Xem trên GitHub](submission/Bao_cao_Do_an_Co_so_4_P2P_File_Transfer.docx) · [Tải báo cáo](https://raw.githubusercontent.com/Hermess1309/doan4/main/submission/Bao_cao_Do_an_Co_so_4_P2P_File_Transfer.docx) |
+| **Slide bảo vệ đồ án** | PPTX | [Xem trên GitHub](submission/Bao_ve_Do_an_Co_so_4_P2P_File_Transfer.pptx) · [Tải PowerPoint](https://raw.githubusercontent.com/Hermess1309/doan4/main/submission/Bao_ve_Do_an_Co_so_4_P2P_File_Transfer.pptx) |
+| **Mã nguồn** | Java 21 (6 module Gradle) | [Xem repository](https://github.com/Hermess1309/doan4) |
+| **Hướng dẫn cài đặt & chạy** | Markdown | [Xem hướng dẫn](#hướng-dẫn-cài-đặt-và-chạy) · [Demo Direct LAN](docs/DEMO.md) · [Demo Relay](docs/RELAY.md) |
+| **Bản phát hành** | Build / Distribution | Chưa phát hành trên GitHub Releases *(hỗ trợ build từ mã nguồn bằng Gradle Wrapper và đóng gói `installDist` / `jpackage`)* |
+
+---
+
+## Giới thiệu đề tài
+
+**P2P File Transfer** là ứng dụng desktop đa nền tảng (Java 21, Java Swing + FlatLaf) hỗ trợ truyền tải tệp tin trực tiếp giữa **Windows** và **Ubuntu Linux** qua kết nối **Direct LAN** hoặc **Relay Server**. Hệ thống sử dụng **Mutual TLS 1.3** để bảo mật đầu cuối đường truyền, **SHA-256 Fingerprint Pinning** đối chiếu qua kênh độc lập để xác minh danh tính hai thiết bị, và kiểm tra mã băm **SHA-256** để đảm bảo toàn vẹn tệp tin tại đích.
+
+---
+
+## Chức năng chính
+
+- **Kết nối Direct LAN:** Thiết lập kết nối TCP trực tiếp giữa hai thiết bị trong cùng mạng nội bộ theo địa chỉ IP và cổng.
+- **Kết nối Relay Server (P2R1):** Ghép nối hai peer qua kết nối outbound tới Relay Server khi không thể kết nối trực tiếp.
+- **Tạo và nhập mã ghép nối (Pairing Code):** Sinh mã ngắn hạn 12 ký tự dùng một lần, có thời hạn sống (TTL), giới hạn phiên và rate-limit.
+- **Xác minh danh tính bằng Fingerprint:** Hiển thị và sao chép nhanh chuỗi SHA-256 DER fingerprint cục bộ để đối chiếu qua kênh độc lập trước khi bắt tay TLS.
+- **Mã hóa đầu cuối Mutual TLS 1.3:** Xác thực chứng chỉ X.509 tự ký hai chiều với `PinnedTrustManager`; từ chối hoàn toàn kết nối khi lệch fingerprint (không trust-all, không mật mã tự chế).
+- **Gửi và nhận tệp tin (Streaming):** Truyền tệp đơn theo khối (chunk ≤ 64 KiB) với bộ nhớ giới hạn.
+- **Phê duyệt nhận tệp (Accept / Reject):** Bên nhận xem trước tên, dung lượng, mã SHA-256 của tệp đề nghị và chủ động chấp nhận hoặc từ chối.
+- **Theo dõi tiến độ:** Hiển thị trạng thái phiên, tiến độ phần trăm, dung lượng đã truyền và kết quả theo thời gian thực trên giao diện Desktop.
+- **Kiểm tra toàn vẹn SHA-256:** Băm tệp nguồn trước khi gửi, băm lại tệp tạm trên đĩa ở đầu nhận trước khi công bố và gửi bản tin xác nhận hoàn tất.
+- **Chống ghi đè (No-Overwrite):** Công bố tệp đích không ghi đè tệp đã tồn tại và tự dọn dẹp tệp tạm nếu xảy ra lỗi hoặc hủy giữa chừng.
+- **Hủy kết nối & thu hồi tài nguyên:** Hủy phiên chờ, hủy truyền đang chạy, ngắt kết nối an toàn theo cơ chế kiểm soát thế hệ phiên (`generation`) tránh callback cũ.
+- **Xử lý lỗi và kết nối lại:** Phân tách rõ trạng thái lỗi xác thực, lỗi mạng, từ chối tệp và cho phép thiết lập phiên mới sạch sẽ.
+- **Hỗ trợ đa nền tảng:** Chạy và kiểm thử đầy đủ trên Windows 11 và Ubuntu 24.04.5 LTS; bảo vệ kho danh tính PKCS#12 theo cơ chế fail-closed (POSIX `0700`/`0600` trên Linux và kiểm tra ACL trên Windows).
+
+---
+
+## Công nghệ sử dụng
+
+- **Ngôn ngữ & Runtime:** Java 21 (Virtual Threads, `CompletableFuture`, `FileChannel`, JSSE)
+- **Giao diện Desktop:** Java Swing + FlatLaf 3.5.4 (giao diện sáng/tối)
+- **Mạng & Giao thức:** TCP Socket (`Socket` / `ServerSocket`), giao thức đóng khung nhị phân nội bộ và định tuyến Relay `P2R1`
+- **Bảo mật & Toàn vẹn:** Mutual TLS 1.3, X.509 / PKCS#12 (`keytool`), SHA-256 Fingerprint Pinning, SHA-256 File Integrity
+- **Build & Đóng gói:** Gradle 9.2.1 Multi-module (Gradle Wrapper), Spotless, `installDist`, `jpackage`
+- **Kiểm thử & CI/CD:** JUnit 5, GitHub Actions (`windows-latest`, `ubuntu-latest`), VMware Workstation (mạng ảo VMnet8)
+
+---
+
+## Kiến trúc hệ thống
+
+Hệ thống hỗ trợ hai mô hình kết nối cùng dùng chung tầng xử lý truyền tệp và chính sách bảo mật ở `core`:
+
+- **Direct LAN:** `Peer A ↔ Peer B`
+- **Relay Server:** `Peer A ↔ Relay Server ↔ Peer B`
+
+```mermaid
+flowchart LR
+    subgraph Direct["Chế độ 1: Direct LAN"]
+        DA["Peer A (Windows / Ubuntu)"] <-->|"TCP + Mutual TLS 1.3 (E2E)"| DB["Peer B (Windows / Ubuntu)"]
+    end
+
+    subgraph Relay["Chế độ 2: Relay Server"]
+        RA["Peer A"] <-->|"TCP Outbound"| RS["Relay Server (P2R1 — Chuyển tiếp byte mù)"]
+        RS <-->|"TCP Outbound"| RB["Peer B"]
+        RA -.->|"Đường hầm Mutual TLS 1.3 đầu cuối"| RB
+    end
+```
+
+Trong cả hai chế độ, phiên **Mutual TLS 1.3** được thiết lập trực tiếp đầu cuối giữa hai peer sau khi đối chiếu fingerprint qua kênh độc lập. Ở chế độ Relay, máy chủ trung gian chỉ xử lý bản tin định tuyến `P2R1` để ghép nối hai socket, sau đó chuyển tiếp byte mù và **không** sở hữu khóa để giải mã dữ liệu ứng dụng được bảo vệ bằng TLS 1.3.
+
+### Cấu trúc 6 module Gradle
+
+| Module | Trách nhiệm | Phụ thuộc nội bộ |
+| --- | --- | --- |
+| `protocol` | Định nghĩa khung bản tin (frame), thông điệp truyền tệp, giao thức định tuyến `P2R1`, encoder/decoder có giới hạn kích thước | Không |
+| `crypto` | Quản lý danh tính PKCS#12, kiểm tra chính sách chứng chỉ X.509, JSSE Mutual TLS 1.3 và SHA-256 fingerprint pinning | Không |
+| `core` | Điều phối phiên kết nối (`PeerNode`, `PeerListener`, `TransferSession`), truyền tệp streaming, kiểm tra SHA-256 và công bố chống ghi đè | `protocol`, `crypto` |
+| `relay` | Máy chủ chuyển tiếp (`RelayServer`), máy khách định tuyến (`RelayClient`), quản lý mã ghép nối có TTL, quota và rate-limit | `protocol` |
+| `cli` | Giao diện dòng lệnh (`fingerprint`, `send`, `receive`, `relay-server`, `relay-send`, `relay-receive`) phục vụ kiểm thử và vận hành Relay | `core`, `relay` |
+| `desktop` | Ứng dụng đồ họa Java Swing + FlatLaf tích hợp `core` và `relay` qua `RealCoreApiAdapter` (tách biệt hoàn toàn khỏi EDT) | `core`, `relay` |
+
+Các phụ thuộc giữa module nội bộ là một chiều; `core` không import Swing/AWT và `protocol` không phụ thuộc tầng giao diện.
+
+---
+
+## Hình ảnh ứng dụng
+
+> Các ảnh chụp dưới đây được ghi nhận trực tiếp từ bản ứng dụng Windows Desktop đóng gói bằng `jpackage` ở phiên bản hoàn thiện.
+
+| Màn hình Tổng quan | Quản lý Thiết bị & Kết nối (Direct LAN / Relay) |
+| :---: | :---: |
+| ![Màn hình Tổng quan](docs/images/desktop-dashboard.png) | ![Màn hình Thiết bị và Mạng](docs/images/desktop-devices-network.png) |
+
+**Màn hình Bảo mật & Xác thực Vân tay SHA-256:**
+
+![Màn hình Bảo mật vân tay](docs/images/desktop-security-fingerprint.png)
+
+---
+
+## Hướng dẫn cài đặt và chạy
+
+### 1. Yêu cầu môi trường
+
+- Cài đặt **JDK 21** đầy đủ (bao gồm công cụ `keytool`, ví dụ Eclipse Temurin 21 trên Windows hoặc `openjdk-21-jdk` trên Ubuntu Linux).
+- Thiết lập biến môi trường `JAVA_HOME` trỏ tới thư mục JDK 21 và thêm `JAVA_HOME/bin` vào `PATH`.
+- Không cần cài đặt Gradle thủ công; dự án sử dụng sẵn **Gradle Wrapper (`9.2.1`)**.
+
+### 2. Clone repository
+
+```bash
+git clone https://github.com/Hermess1309/doan4.git
+cd doan4
+```
+
+### 3. Build và chạy trên Windows (PowerShell)
 
 ```powershell
 java -version
@@ -37,20 +145,23 @@ java -version
 .\gradlew.bat --no-daemon :desktop:installDist :cli:installDist
 ```
 
-Khởi chạy ứng dụng sau khi `installDist`:
+Khởi chạy ứng dụng sau khi đóng gói `installDist`:
 
 ```powershell
-# Desktop GUI (Swing + FlatLaf)
+# Khởi chạy ứng dụng Desktop GUI (Swing + FlatLaf)
 .\desktop\build\install\desktop\bin\desktop.bat
 
-# Smoke test khởi tạo & giải phóng MainFrame
+# Smoke test khởi tạo & giải phóng cửa sổ chính
 .\desktop\build\install\desktop\bin\desktop.bat --smoke-test
 
-# CLI (xem hướng dẫn đầy đủ các lệnh Direct & Relay)
+# Xem danh sách lệnh CLI (Direct & Relay)
 .\cli\build\install\cli\bin\cli.bat --help
+
+# Khởi chạy Relay Server trên cổng 52000
+.\cli\build\install\cli\bin\cli.bat relay-server --host 0.0.0.0 --port 52000
 ```
 
-## Build và chạy trên Ubuntu Linux
+### 4. Build và chạy trên Ubuntu Linux
 
 ```sh
 java -version
@@ -60,37 +171,81 @@ chmod +x gradlew
 ./gradlew --no-daemon :desktop:installDist :cli:installDist
 ```
 
-Khởi chạy ứng dụng sau khi `installDist`:
+Khởi chạy ứng dụng sau khi đóng gói `installDist`:
 
 ```sh
-# Desktop GUI (Swing + FlatLaf)
+# Khởi chạy ứng dụng Desktop GUI (Swing + FlatLaf)
 ./desktop/build/install/desktop/bin/desktop
 
-# Smoke test khởi tạo & giải phóng MainFrame
+# Smoke test khởi tạo & giải phóng cửa sổ chính
 ./desktop/build/install/desktop/bin/desktop --smoke-test
 
-# CLI (xem hướng dẫn đầy đủ các lệnh Direct & Relay)
+# Xem danh sách lệnh CLI (Direct & Relay)
 ./cli/build/install/cli/bin/cli --help
+
+# Khởi chạy Relay Server trên cổng 52000
+./cli/build/install/cli/bin/cli relay-server --host 0.0.0.0 --port 52000
 ```
 
-> **Lưu ý:** Dùng bản launcher từ `:cli:installDist` / `:desktop:installDist` thay vì `gradlew :cli:run` khi cần tương tác bàn phím/nhập mật khẩu. Chạy `./gradlew spotlessApply` nếu cần chuẩn hóa định dạng rồi kiểm tra lại bằng `./gradlew spotlessCheck build`.
+> **Lưu ý:** Sử dụng bản launcher từ `:cli:installDist` / `:desktop:installDist` thay vì `gradlew :cli:run` khi cần tương tác bàn phím/nhập mật khẩu. Báo cáo kiểm thử JUnit sau khi build nằm tại `<module>/build/reports/tests/test/index.html`.
 
-Báo cáo JUnit nằm tại `<module>/build/reports/tests/test/index.html` và XML tại `<module>/build/test-results/test/`. GitHub Actions CI chạy trên `windows-latest` và `ubuntu-latest` với JDK 21.
+---
 
-## Cấu trúc module và phụ thuộc
+## Hướng dẫn sử dụng
 
-| Module | Trách nhiệm | Phụ thuộc trực tiếp |
+1. Mở ứng dụng **P2P File Transfer** trên hai thiết bị (Windows và/hoặc Ubuntu Linux).
+2. Vào mục **Thiết bị & Mạng**, chọn chế độ **Kết nối trực tiếp LAN** hoặc **Kết nối qua Relay Server**.
+3. Thiết lập kết nối:
+   - **Direct LAN:** Nhập địa chỉ IP và cổng lắng nghe của máy nhận rồi nhấn **Kết nối LAN**.
+   - **Relay:** Nhập địa chỉ/cổng Relay Server; bên nhận bấm **Tạo mã ghép nối** (12 ký tự) và gửi cho bên gửi nhập để **Kết nối bằng mã**.
+4. Vào mục **Bảo mật vân tay**, dùng nút **Sao chép mã vân tay** và đối chiếu chuỗi SHA-256 qua kênh độc lập (trao đổi trực tiếp, gọi thoại...), sau đó nhập vân tay đối tác để bắt tay **Mutual TLS 1.3** tới trạng thái `SECURE_READY`.
+5. Tại mục **Tổng quan**, bên gửi chọn tệp tin cục bộ và nhấn **Bắt đầu gửi tệp tin**.
+6. Bên nhận kiểm tra tên tệp, dung lượng, mã SHA-256 trong hộp thoại đề nghị, chọn chấp nhận và vị trí lưu mới (hoặc từ chối).
+7. Theo dõi tiến độ truyền tải trực tiếp ở mục **Tiến trình truyền**.
+8. Khi hoàn tất, hệ thống xác nhận khớp mã **SHA-256** trên đĩa và công bố tệp đích không ghi đè.
+
+---
+
+## Kết quả kiểm thử
+
+Tổng hợp theo hồ sơ nghiệm thu bản phát hành gần nhất (`RELEASE_ACCEPTANCE.md` / `RELEASE_MANIFEST.md` trên `main`):
+
+| Hạng mục kiểm thử | Môi trường / Phạm vi | Kết quả |
 | --- | --- | --- |
-| `protocol` | Khung bản tin (frame), thông điệp, encoder/decoder có giới hạn kích thước | Không |
-| `crypto` | JSSE Mutual TLS 1.3, danh tính PKCS#12, SHA-256 fingerprint & pinning | Không |
-| `core` | Quản lý phiên TLS, truyền tệp streaming, SHA-256 integrity, hủy kết nối, no-overwrite | `protocol`, `crypto` |
-| `relay` | Giao thức P2R1, mã ghép nối có TTL/rate-limit, chuyển tiếp byte mù | `protocol` |
-| `cli` | Giao diện dòng lệnh (`fingerprint`, `send`, `receive`, `relay-server`, `relay-send`, `relay-receive`) | `core`, `relay` |
-| `desktop` | Giao diện đồ họa Java Swing + FlatLaf 3.5.4 tích hợp `core` và `relay` | `core`, `relay`, `FlatLaf 3.5.4` |
+| **Automated Unit & Integration Tests (Windows)** | Windows 11 Local (`clean spotlessCheck build`, 6 module) | **224 PASS / 0 FAIL / 3 SKIP** *(tổng 227 ca)* |
+| **Automated Unit & Integration Tests (Ubuntu)** | Ubuntu 24.04.5 LTS VM (`clean spotlessCheck build`, 6 module) | **217 PASS / 0 FAIL / 10 SKIP** *(tổng 227 ca)* |
+| **Concurrency & Cancellation Regression** | `RelayCancellationRegressionTest` (Windows & Ubuntu) | **23/23 PASS** |
+| **GitHub Actions CI** | `windows-latest` & `ubuntu-latest` (JDK 21) | **PASS** |
+| **Direct LAN Windows ↔ Ubuntu** | Hai cửa sổ Swing GUI qua VMware NAT (`VMnet8`), hai chiều | **PASS** *(TLS 1.3 + SHA-256 khớp)* |
+| **Relay Windows ↔ Ubuntu** | Hai cửa sổ Swing GUI qua Relay trên VMware NAT, hai chiều | **PASS** *(TLS 1.3 + SHA-256 khớp, cancel/reconnect 2 ms)* |
+| **Bảo mật & Toàn vẹn** | Sai fingerprint, Reject, No-Overwrite, ngắt kết nối đột ngột | **PASS** |
+| **Public Internet Relay (VPS công cộng)** | Hai mạng Internet độc lập qua VPS có IPv4 công cộng | **NOT TESTED** *(chưa có hạ tầng VPS công cộng)* |
 
-Các phụ thuộc giữa module nội bộ dùng `implementation`; `core` không import Swing/AWT và `protocol` không phụ thuộc UI.
+> Các ca `SKIP` trên từng hệ điều hành là các ca kiểm thử đặc thù nền tảng (ví dụ kiểm tra quyền POSIX chỉ chạy trên Linux, kiểm tra symlink/ACL đặc thù Windows, và ca streaming 1 GiB tùy chọn) nên không tính vào số ca `PASS`.
 
-## Tài liệu kỹ thuật
+---
+
+## Hạn chế và hướng phát triển
+
+### Hạn chế hiện tại
+
+- **Public Internet Relay:** Chưa nghiệm thu trên hạ tầng VPS có IPv4 công cộng với hai mạng NAT độc lập ngoài Internet.
+- **Resume / Pause:** Chưa triển khai cơ chế tiếp tục truyền tệp bị gián đoạn (checkpoint/offset).
+- **LAN Auto-Discovery:** Chưa tự động phát hiện thiết bị trong mạng LAN; người dùng cần nhập IP/cổng thủ công.
+- **Phạm vi truyền tải:** Mỗi phiên hiện truyền một tệp đơn; chưa hỗ trợ hàng đợi nhiều tệp hoặc truyền thư mục.
+- **Nền tảng & Tải lớn:** Chưa kiểm thử trên macOS và chưa thực hiện kiểm thử hiệu năng/tải lớn với nhiều phiên đồng thời.
+- **Phạm vi bảo mật:** Cơ chế pinning bảo vệ kênh truyền trước tấn công trung gian (MITM) khi đối chiếu fingerprint đúng kênh độc lập, nhưng không bảo vệ máy đầu cuối đã bị xâm nhập hoặc dữ liệu trước/sau khi lưu trên đĩa.
+
+### Hướng phát triển
+
+- Nghiệm thu triển khai Relay Server trên VPS công cộng có giám sát và giới hạn tài nguyên thực tế.
+- Bổ sung cơ chế Resume có xác thực offset/checkpoint và kiểm tra toàn vẹn từng đoạn.
+- Bổ sung LAN discovery an toàn (vẫn giữ bước xác minh fingerprint bắt buộc) và hỗ trợ truyền nhiều tệp/thư mục.
+- Mở rộng đo đạc hiệu năng băng thông, tải nhiều phiên đồng thời và cải thiện quản lý khóa bằng cơ chế bảo vệ hệ điều hành.
+
+---
+
+## Tài liệu kỹ thuật trong dự án
 
 - [Đặc tả hệ thống & bảo mật (`docs/SPEC.md`)](docs/SPEC.md)
 - [Public API tầng `core` (`docs/CORE_API.md`)](docs/CORE_API.md)
