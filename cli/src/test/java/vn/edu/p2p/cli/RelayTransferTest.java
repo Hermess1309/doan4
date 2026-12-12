@@ -136,6 +136,110 @@ class RelayTransferTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void duplexChatWhileStreaming(boolean routed) throws Exception {
+        String marker = "CHAT-PRIVATE-WIRE-TEST-92845012";
+        Path source = source(1048576);
+        Path destination = directory.resolve("combined.bin");
+        try (var relay = new RelayServer(address(0), RelayConfig.defaults());
+                var ticket = routed ? RelayClient.create(address(relay.port()), 3000) : null;
+                var direct = routed ? null : bob.listen(address(0), 3000, 10000);
+                var tap = new WireTap(routed ? relay.port() : direct.port());
+                var client = routed ? alice.attach(RelayClient.join(address(tap.port()), ticket.code(), 3000),
+                        PeerNode.TlsRole.CLIENT, 10000) : alice.connect(address(tap.port()), 3000, 10000);
+                var server = routed ? bob.attach(ticket.awaitPair(), PeerNode.TlsRole.SERVER, 10000) : direct.accept();
+                var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            assertThrows(IOException.class, () -> client.sendChat(marker));
+            var receiving = threads.submit(() -> {
+                server.verifyWithChat(server.info().sessionId(), alice.localFingerprint());
+                assertTrue(server.chatSnapshot().available());
+                var offer = server.receiveOffer();
+                return server.accept(offer.transferId(), destination, p -> {});
+            });
+            client.verifyWithChat(client.info().sessionId(), bob.localFingerprint());
+            assertEquals("TLSv1.3", client.info().protocol().orElseThrow());
+            var first = client.sendChat(marker);
+            awaitDelivery(client, first);
+            assertEquals(marker, server.chatSnapshot().entries().getFirst().text());
+            var mid = new java.util.concurrent.atomic.AtomicBoolean();
+            var sent = client.send(source, p -> {
+                // Simulate a slow start; ProgressReporter coalesces updates for 100 ms.
+                // Require a real intermediate chunk below, never the terminal byte count.
+                if (p.state() == TransferProgress.State.TRANSFERRING && p.bytesTransferred() == 0) {
+                    long nextSample = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(110);
+                    while (System.nanoTime() < nextSample && !Thread.currentThread().isInterrupted()) {
+                        java.util.concurrent.locks.LockSupport.parkNanos(nextSample - System.nanoTime());
+                    }
+                }
+                if (p.state() == TransferProgress.State.TRANSFERRING && p.bytesTransferred() > 0
+                        && p.bytesTransferred() < p.totalBytes() && mid.compareAndSet(false, true)) {
+                    try {
+                        var a = client.sendChat("Xin chào 🌏");
+                        var b = server.sendChat("Đang nhận\n👍");
+                        awaitDelivery(client, a);
+                        awaitDelivery(server, b);
+                    } catch (Exception failure) {
+                        throw new AssertionError(failure);
+                    }
+                }
+            });
+            assertTrue(mid.get());
+            assertEquals(sent.sha256(), receiving.get(20, TimeUnit.SECONDS).sha256());
+            assertEquals(hash(source), hash(destination));
+            assertEquals(-1, Files.mismatch(source, destination));
+            assertEquals(2, server.chatSnapshot().received());
+            assertEquals(1, client.chatSnapshot().received());
+            assertThrows(IOException.class, () -> client.sendChat(marker));
+            var wire = new String(tap.captured(), StandardCharsets.ISO_8859_1);
+            assertTrue(wire.length() > Files.size(source));
+            assertFalse(wire.contains(marker));
+            assertFalse(wire.contains(MARKER));
+        }
+    }
+
+    private static void awaitDelivery(vn.edu.p2p.core.TransferSession session, java.util.UUID id)
+            throws InterruptedException {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < end) {
+            if (session.chatSnapshot().entries().stream().anyMatch(e ->
+                    e.id().equals(id) && e.status() == vn.edu.p2p.core.ChatSnapshot.Status.DELIVERED)) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        fail("No application acknowledgement");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void fileOnlyPeerInEitherRole(boolean oldServer) throws Exception {
+        Path source = source(131129);
+        Path target = directory.resolve("legacy.bin");
+        try (var direct = bob.listen(address(0), 3000, 10000);
+                var client = alice.connect(address(direct.port()), 3000, 10000);
+                var server = direct.accept();
+                var threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            var receiving = threads.submit(() -> {
+                if (oldServer) {
+                    server.verify(server.info().sessionId(), alice.localFingerprint());
+                } else {
+                    server.verifyWithChat(server.info().sessionId(), alice.localFingerprint());
+                }
+                assertFalse(server.chatSnapshot().available());
+                return server.accept(server.receiveOffer().transferId(), target, p -> {});
+            });
+            if (oldServer) {
+                client.verifyWithChat(client.info().sessionId(), bob.localFingerprint());
+            } else {
+                client.verify(client.info().sessionId(), bob.localFingerprint());
+            }
+            assertThrows(IOException.class, () -> client.sendChat("blocked"));
+            assertEquals(client.send(source, p -> {}).sha256(), receiving.get(10, TimeUnit.SECONDS).sha256());
+            assertEquals(-1, Files.mismatch(source, target));
+        }
+    }
+
     @Test
     void unverifiedRelaySessionCannotSendApplicationData() throws Exception {
         try (var relay = new RelayServer(address(0), RelayConfig.defaults());

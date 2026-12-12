@@ -288,6 +288,8 @@ class RelayDesktopIntegrationTest {
         assertThrows(ExecutionException.class, () -> senderVerify.get(10, TimeUnit.SECONDS));
         assertThrows(ExecutionException.class, () -> receiverVerify.get(10, TimeUnit.SECONDS));
 
+        assertFalse(senderAdapter.sendChat(paired.sender(), "blocked"));
+        assertFalse(receiverAdapter.chatSnapshot(paired.receiver()).available());
         Path sample = workspaceDir.resolve("never-sent.txt");
         Files.writeString(sample, "secret", StandardCharsets.UTF_8);
         assertThrows(
@@ -457,6 +459,42 @@ class RelayDesktopIntegrationTest {
                 SwingUtilities.invokeAndWait(() -> receiverFrameRef.get().dispose());
             }
         }
+    }
+
+    @Test
+    void chatIsScopedToOneVerifiedGenerationEvenAcrossReconnect() throws Exception {
+        var a = pairAndVerifyOverRelay();
+        assertTrue(senderAdapter.chatSnapshot(a.sender()).available());
+        for (int i = 0; i < 16; i++) {
+            assertTrue(senderAdapter.sendChat(a.sender(), "Xin chào 🌏 " + i));
+            assertTrue(receiverAdapter.sendChat(a.receiver(), "Cảm ơn " + i));
+        }
+        awaitChat(senderAdapter, a.sender(), 16);
+        awaitChat(receiverAdapter, a.receiver(), 16);
+        senderAdapter.disconnect(a.sender().sessionId()).get(5, TimeUnit.SECONDS);
+        receiverAdapter.disconnect(a.receiver().sessionId()).get(5, TimeUnit.SECONDS);
+        var b = pairAndVerifyOverRelay();
+        assertFalse(senderAdapter.sendChat(a.sender(), "stale"));
+        assertFalse(receiverAdapter.chatSnapshot(a.receiver()).available());
+        assertTrue(receiverAdapter.chatSnapshot(b.receiver()).entries().isEmpty());
+        assertTrue(senderAdapter.sendChat(b.sender(), "new"));
+        assertTrue(receiverAdapter.sendChat(b.receiver(), "reply"));
+        awaitChat(receiverAdapter, b.receiver(), 1);
+        awaitChat(senderAdapter, b.sender(), 1);
+        assertEquals(2, senderAdapter.chatSnapshot(b.sender()).entries().size());
+    }
+
+    private static void awaitChat(RealCoreApiAdapter api, SessionViewModel vm, int count) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            var view = api.chatSnapshot(vm);
+            if (view.received() == count && view.entries().stream().filter(e ->
+                    e.status() == vn.edu.p2p.core.ChatSnapshot.Status.DELIVERED).count() == count) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        org.junit.jupiter.api.Assertions.fail("Missing duplex messages or acknowledgements");
     }
 
     private record PairedRelaySessions(SessionViewModel receiver, SessionViewModel sender) {}
