@@ -151,3 +151,9 @@ M3 đã có localhost integration/CLI demo và CI, **chưa có bằng chứng tr
 ## Relay M6-MVP — socket handoff
 
 M6 được ưu tiên trước M4 theo yêu cầu người dùng. Giữ nguyên M2/M3: relay chỉ routing và byte forwarding, hai peer pin chứng chỉ độc lập và mutual TLS 1.3 trước OFFER. Core bổ sung `PeerNode.TlsRole { CLIENT, SERVER }` và `attach(Socket, TlsRole, int ioTimeoutMillis)` nhận quyền sở hữu socket đã kết nối (kể cả khi thất bại), trả TransferSession PENDING_VERIFICATION. Không expose crypto types, không thêm dependency core -> relay; CLI gọi RelayClient rồi handoff vào core. Vai trò CREATE/receiver là TLS SERVER, JOIN/sender là TLS CLIENT; cả hai TCP đều outbound. Desktop không sửa trong M6.
+
+## Chat bảo mật v1
+
+TransferSession.verifyWithChat đề nghị ALPN `p2p-chat/1` bên trong TLS 1.3 mutual pinning. Chỉ khi xác minh thành công và chọn đúng ALPN mới cho phép sendChat và nhận chat. verify cũ hoặc thiếu ALPN giữ nguyên giao thức tệp. chatSnapshot trả trạng thái cục bộ bất biến, giới hạn 500 tin trong RAM.
+
+Giữ frame v1 big-endian. CHAT_MESSAGE (16) gồm UUID v4 16 byte và 1–16384 byte UTF-8 hợp lệ, không trống. CHAT_ACK (17) chỉ gồm UUID tương ứng. Danh tính lấy từ TLS. ACK xác nhận ứng dụng đã nhận, không xác nhận đã đọc. Tin chờ gửi → đã ghi → đã nhận ACK hoặc thất bại. Không tự gửi lại. Chat được xen giữa các chunk qua Direct lẫn Relay mà không đổi SHA-256 hay luật xuất bản tệp.

@@ -93,3 +93,13 @@ Người dùng ưu tiên relay trước M4; origin/main thực tế còn M0, đ�
 Dùng metadata protocol P2R1 riêng trước TLS, code ngẫu nhiên 60 bit, TTL và one-shot routing; code không phải identity/key. Sau paired chỉ copy byte hữu hạn, không TLS termination. Bổ sung PeerNode.attach(Socket,TlsRole,int) để dùng nguyên TransferSession M3 và strict pre-pin M2, không tạo hệ thống truyền file thứ hai. Pending ticket/connection có deadline, giới hạn phiên/kết nối, rate-limit theo IP và toàn cục. Thất bại đóng hai đầu; không resume/half-close. Giới hạn MVP/định dạng/lệnh chi tiết ở RELAY.md.
 
 M6 diff vượt mục tiêu mềm 500 dòng vì giới hạn tài nguyên/rate-limit, socket ownership, CLI và negative/subprocess/ciphertext tests thuộc cùng milestone được yêu cầu; không thêm dependency hoặc phạm vi M4. Ghi control reply của host dưới khóa riêng, không giữ khóa toàn server khi I/O, tránh JOIN sớm xen PAIRED vào CREATED/TTL.
+
+## D015 — Chat bảo mật cùng phiên truyền tệp
+
+| Phương án | An toàn và tương thích | Đồng thời, tài nguyên và chi phí kiểm thử |
+|---|---|---|
+| A. Thêm loại frame vào vòng đọc hiện tại | Giữ TLS và relay nhưng peer cũ từ chối loại lạ | Ít sửa, nhưng send/accept đang đọc phản hồi cụ thể. Không thể nhận chat khi chờ người dùng hay khi băm mà không tranh luồng đọc. |
+| B. TLS thứ hai | Phải pin và ràng buộc lại đúng peer, ghép thêm một kênh relay | Chat độc lập nhưng tăng socket, bắt tay và trạng thái hủy. Khó kiểm thử ghép nhầm phiên. |
+| C. Một TLS như A, thêm bộ phân luồng tối thiểu | Một lần pin, không đổi relay. ALPN cho phép giữ đường truyền tệp cũ. | Một reader, hàng đợi hữu hạn và khóa ghi công bằng theo frame. Phải kiểm thử thứ tự ACK, EOF, hủy và áp lực hàng đợi. |
+
+Chọn C. Chỉ bật bộ phân luồng sau khi hai đầu cùng chọn chat trong TLS đã xác thực. Giữ quy tắc một tệp mỗi phiên, kể cả việc đóng sau khi nhận, từ chối hoặc hủy tệp. Không tự gửi lại tin sang phiên mới. Thời gian hiển thị theo đồng hồ cục bộ, không tin metadata người gửi.
