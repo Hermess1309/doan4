@@ -73,6 +73,16 @@ public final class PeerTlsSession implements AutoCloseable {
      * trusted channel, then call concurrently. Never call with a pin obtained solely from relay/network.
      */
     public TlsSessionInfo verify(UUID sessionId, String trustedFingerprint) throws IOException {
+        return verify(sessionId, trustedFingerprint, false);
+    }
+
+    private static final String CHAT = "p2p-chat/1";
+
+    public synchronized boolean chatNegotiated() {
+        return state == TlsSessionInfo.State.VERIFIED && CHAT.equals(tls.getApplicationProtocol());
+    }
+
+    public TlsSessionInfo verify(UUID sessionId, String trustedFingerprint, boolean offerChat) throws IOException {
         try {
             String pin = Fingerprint.canonical(trustedFingerprint);
             SSLSocket active;
@@ -90,6 +100,11 @@ public final class PeerTlsSession implements AutoCloseable {
                 tls.setEnabledProtocols(new String[] {"TLSv1.3"});
                 if (role == Role.SERVER) {
                     tls.setNeedClientAuth(true);
+                }
+                if (offerChat) {
+                    var parameters = tls.getSSLParameters();
+                    parameters.setApplicationProtocols(new String[] {CHAT});
+                    tls.setSSLParameters(parameters);
                 }
                 tls.setSoTimeout(timeoutMillis);
                 active = tls;
@@ -209,6 +224,15 @@ public final class PeerTlsSession implements AutoCloseable {
             failure.addSuppressed(closing);
         }
         return failure;
+    }
+
+    /** Emergency shutdown for a blocked writer. Never waits on the TLS write lock. */
+    public void abort() throws IOException {
+        try {
+            transport.close();
+        } finally {
+            close();
+        }
     }
 
     /** Also serves as explicit user rejection. Invalidates any completed TLS session. */

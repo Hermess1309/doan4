@@ -28,6 +28,9 @@ import vn.edu.p2p.protocol.ProtocolException;
 public final class TransferSession implements AutoCloseable {
     private final PeerTlsSession tls;
     private boolean used;
+    private boolean negotiating;
+    private boolean closed;
+    private volatile SessionDispatcher dispatcher;
     private boolean decided;
     private FilePayloads.Offer incoming;
     private InputStream input;
@@ -44,18 +47,75 @@ public final class TransferSession implements AutoCloseable {
     }
 
     public SessionInfo verify(UUID sessionId, String trustedFingerprint) throws IOException {
-        tls.verify(sessionId, trustedFingerprint);
-        return info();
+        return verify(sessionId, trustedFingerprint, false);
+    }
+
+    public SessionInfo verifyWithChat(UUID sessionId, String trustedFingerprint) throws IOException {
+        return verify(sessionId, trustedFingerprint, true);
+    }
+
+    private SessionInfo verify(UUID id, String pin, boolean chat) throws IOException {
+        synchronized (this) {
+            if (negotiating || closed || dispatcher != null || used) {
+                throw new IOException("Session unavailable");
+            }
+            negotiating = true;
+        }
+        try {
+            tls.verify(id, pin, chat);
+            synchronized (this) {
+                if (closed) {
+                    throw new IOException("Session closed");
+                }
+                if (tls.chatNegotiated()) {
+                    openStreams();
+                    dispatcher = new SessionDispatcher(input, output, this::abort);
+                    dispatcher.start();
+                }
+                return info();
+            }
+        } finally {
+            synchronized (this) {
+                negotiating = false;
+            }
+        }
+    }
+
+    private void abort() {
+        try {
+            tls.abort();
+        } catch (IOException ignored) {
+            // Dispatcher is already terminal.
+        }
+    }
+
+    public UUID sendChat(String text) throws IOException {
+        var active = dispatcher;
+        if (active == null) {
+            throw new IOException("Verified chat required");
+        }
+        return active.enqueue(text);
+    }
+
+    public ChatSnapshot chatSnapshot() {
+        var active = dispatcher;
+        return active == null ? ChatSnapshot.UNAVAILABLE : active.snapshot();
     }
 
     private synchronized void begin() throws IOException {
         // M2 enforces verification; never create application streams before it succeeds.
-        if (used) {
+        if (used || negotiating || closed) {
             throw new IOException("Only one file operation is permitted per connection");
         }
+        if (dispatcher == null) {
+            openStreams();
+        }
+        used = true;
+    }
+
+    private void openStreams() throws IOException {
         input = new BufferedInputStream(tls.input(), FilePayloads.CHUNK_BYTES);
         output = new BufferedOutputStream(tls.output(), FilePayloads.CHUNK_BYTES);
-        used = true;
     }
 
     public TransferResult send(Path source, Consumer<TransferProgress> callback) throws IOException {
@@ -223,10 +283,17 @@ public final class TransferSession implements AutoCloseable {
     }
 
     private Message read() throws IOException {
+        if (dispatcher != null) {
+            return dispatcher.readFile();
+        }
         return FrameCodec.read(input).orElseThrow(() -> new EOFException("Peer disconnected before completion"));
     }
 
     private void write(Message message) throws IOException {
+        if (dispatcher != null) {
+            dispatcher.write(message);
+            return;
+        }
         FrameCodec.write(message, output);
         output.flush();
     }
@@ -234,6 +301,12 @@ public final class TransferSession implements AutoCloseable {
     @Override
     public void close() throws IOException {
         // Never close the BufferedOutputStream here: close would flush buffered data after failure.
+        synchronized (this) {
+            closed = true;
+            if (dispatcher != null) {
+                dispatcher.stop(new IOException("Session closed"));
+            }
+        }
         tls.close();
     }
 }
