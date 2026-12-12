@@ -226,6 +226,16 @@ public final class PeerTlsSession implements AutoCloseable {
         return failure;
     }
 
+    /** Only a verified duplex dispatcher can take over the idle deadline. */
+    public synchronized int useDuplexDeadline() throws IOException {
+        if (!chatNegotiated()) {
+            throw new SSLPeerUnverifiedException("Verified chat required");
+        }
+        // A single read can span a long upload. Core bounds inactivity in both directions.
+        verifiedSocket().setSoTimeout(0);
+        return timeoutMillis;
+    }
+
     /** Emergency shutdown for a blocked writer. Never waits on the TLS write lock. */
     public void abort() throws IOException {
         try {

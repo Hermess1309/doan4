@@ -69,7 +69,7 @@ public final class TransferSession implements AutoCloseable {
                 }
                 if (tls.chatNegotiated()) {
                     openStreams();
-                    dispatcher = new SessionDispatcher(input, output, this::abort);
+                    dispatcher = new SessionDispatcher(input, output, this::abort, tls.useDuplexDeadline());
                     dispatcher.start();
                 }
                 return info();
@@ -198,7 +198,7 @@ public final class TransferSession implements AutoCloseable {
     public FileOffer receiveOffer() throws IOException {
         begin();
         try {
-            incoming = FilePayloads.parseOffer(read());
+            incoming = FilePayloads.parseOffer(dispatcher == null ? read() : dispatcher.readFile(true));
             return new FileOffer(incoming.id(), incoming.name(), incoming.size(), incoming.sha256());
         } catch (IOException | RuntimeException failed) {
             try {
@@ -284,7 +284,7 @@ public final class TransferSession implements AutoCloseable {
 
     private Message read() throws IOException {
         if (dispatcher != null) {
-            return dispatcher.readFile();
+            return dispatcher.readFile(false);
         }
         return FrameCodec.read(input).orElseThrow(() -> new EOFException("Peer disconnected before completion"));
     }
@@ -307,6 +307,11 @@ public final class TransferSession implements AutoCloseable {
                 dispatcher.stop(new IOException("Session closed"));
             }
         }
-        tls.close();
+        if (dispatcher != null && dispatcher.writing()) {
+            // A blocked TLS writer may own JSSE's write lock. Closing TCP first wakes it.
+            tls.abort();
+        } else {
+            tls.close();
+        }
     }
 }

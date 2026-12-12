@@ -497,6 +497,72 @@ class RelayDesktopIntegrationTest {
         org.junit.jupiter.api.Assertions.fail("Missing duplex messages or acknowledgements");
     }
 
+    @Test
+    void composerRequiresVerificationAndUsesPlainTextAndImeGuard() throws Exception {
+        var session = pairAndVerifyOverRelay();
+        var unread = new java.util.concurrent.atomic.AtomicLong();
+        var panel = new AtomicReference<vn.edu.p2p.desktop.view.screens.ChatPanel>();
+        String literal = "<html><b>Xin chào 🌍</b></html>\nDòng thứ hai";
+        SwingUtilities.invokeAndWait(() -> {
+            var chat = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, unread::set, () -> {});
+            panel.set(chat);
+            var input = (javax.swing.JTextArea) named(chat, "chatInput");
+            var submit = (javax.swing.JButton) named(chat, "chatSend");
+            assertFalse(input.isEnabled());
+            assertFalse(submit.isEnabled());
+            chat.session(session.sender());
+            assertTrue(input.isEnabled());
+            input.setText("  \n\t");
+            assertFalse(submit.isEnabled());
+            input.setText("界".repeat(6000));
+            assertFalse(submit.isEnabled());
+            input.setText(literal);
+            assertTrue(submit.isEnabled());
+            assertEquals(javax.swing.text.DefaultEditorKit.insertBreakAction,
+                    input.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("shift ENTER")));
+            var key = input.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ENTER"));
+            var enter = input.getActionMap().get(key);
+            var ime = input.getInputMethodListeners()[0];
+            ime.inputMethodTextChanged(new java.awt.event.InputMethodEvent(input,
+                    java.awt.event.InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
+                    new java.text.AttributedString("â").getIterator(), 0, null, null));
+            enter.actionPerformed(null);
+            assertEquals(literal, input.getText());
+            ime.inputMethodTextChanged(new java.awt.event.InputMethodEvent(input,
+                    java.awt.event.InputMethodEvent.INPUT_METHOD_TEXT_CHANGED, null, 0, null, null));
+            enter.actionPerformed(null);
+            assertTrue(input.getText().isEmpty());
+        });
+        assertTrue(receiverAdapter.sendChat(session.receiver(), literal));
+        awaitChat(senderAdapter, session.sender(), 1);
+        awaitChat(receiverAdapter, session.receiver(), 1);
+        assertTrue(receiverAdapter.chatSnapshot(session.receiver()).entries().stream()
+                .anyMatch(e -> e.status() == vn.edu.p2p.core.ChatSnapshot.Status.RECEIVED && literal.equals(e.text())));
+        SwingUtilities.invokeAndWait(() -> {
+            var chat = panel.get();
+            chat.refresh();
+            assertEquals(1, unread.get());
+            chat.shutdown();
+            assertEquals(0, unread.get());
+            assertFalse(named(chat, "chatInput").isEnabled());
+        });
+    }
+
+    private static java.awt.Component named(java.awt.Container root, String name) {
+        for (var child : root.getComponents()) {
+            if (name.equals(child.getName())) {
+                return child;
+            }
+            if (child instanceof java.awt.Container container) {
+                var found = named(container, name);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
     private record PairedRelaySessions(SessionViewModel receiver, SessionViewModel sender) {}
 
     private PairedRelaySessions pairOverRelay() throws Exception {

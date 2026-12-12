@@ -40,13 +40,17 @@ final class SessionDispatcher {
     private final Thread writer = Thread.ofVirtual().name("peer-chat").unstarted(this::writeLoop);
     private final Thread timer = Thread.ofVirtual().name("peer-deadlines").unstarted(this::watch);
     private volatile IOException terminal;
+    private final long idleNanos;
+    private volatile long lastActivity = System.nanoTime();
     private volatile long writingSince;
     private long received;
+    private int historyBytes;
     private UUID sending;
     private boolean earlyAck;
     private ChatSnapshot cached;
 
-    SessionDispatcher(InputStream input, OutputStream output, Runnable abort) {
+    SessionDispatcher(InputStream input, OutputStream output, Runnable abort, int idleMillis) {
+        this.idleNanos = TimeUnit.MILLISECONDS.toNanos(idleMillis);
         this.input = input;
         this.output = output;
         this.abort = abort;
@@ -69,16 +73,17 @@ final class SessionDispatcher {
         if (seen.size() >= 65536 || !seen.add(entry.id())) {
             throw new ProtocolException("Duplicate ID or session message limit");
         }
-        if (history.size() == 500) {
-            // At most 32 entries can be pending. Keep those visible until decided.
-            var ids = history.keySet().iterator();
-            while (ids.hasNext()) {
-                if (!pending.containsKey(ids.next())) {
-                    ids.remove();
-                    break;
-                }
+        int bytes = entry.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+        // At most 32 entries (512 KiB) can be pending. Never evict an undecided message.
+        var entries = history.values().iterator();
+        while (history.size() >= 500 || historyBytes + bytes > 1024 * 1024) {
+            var oldest = entries.next();
+            if (!pending.containsKey(oldest.id())) {
+                historyBytes -= oldest.text().getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+                entries.remove();
             }
         }
+        historyBytes += bytes;
         history.put(entry.id(), entry);
         cached = null;
     }
@@ -127,14 +132,19 @@ final class SessionDispatcher {
         try {
             while (terminal == null) {
                 Message frame = FrameCodec.read(input).orElseThrow(() -> new EOFException("Peer disconnected"));
+                lastActivity = System.nanoTime();
                 switch (frame.type()) {
                     case CHAT_MESSAGE -> incoming(ChatPayloads.parse(frame));
                     case CHAT_ACK -> acknowledge(ChatPayloads.parseAck(frame));
-                    default -> {
-                        if (!files.offer(frame, 10, TimeUnit.SECONDS)) {
-                            throw new IOException("File inbox stalled");
+                    case OFFER, ACCEPT, REJECT, CHUNK, COMPLETE -> {
+                        long since = System.nanoTime();
+                        while (terminal == null && !files.offer(frame, 100, TimeUnit.MILLISECONDS)) {
+                            if (System.nanoTime() - since >= TimeUnit.SECONDS.toNanos(10)) {
+                                throw new IOException("File inbox stalled");
+                            }
                         }
                     }
+                    default -> throw new ProtocolException("Unexpected frame on chat session");
                 }
             }
         } catch (InterruptedException interrupted) {
@@ -144,7 +154,8 @@ final class SessionDispatcher {
         }
     }
 
-    Message readFile() throws IOException {
+    Message readFile(boolean awaitingOffer) throws IOException {
+        long since = System.nanoTime();
         try {
             while (true) {
                 // A terminal COMPLETE or REJECT may already be buffered when EOF arrives.
@@ -152,6 +163,9 @@ final class SessionDispatcher {
                 Message message = files.poll(100, TimeUnit.MILLISECONDS);
                 if (message != null) {
                     return message;
+                }
+                if (!awaitingOffer && System.nanoTime() - since >= idleNanos) {
+                    throw new java.net.SocketTimeoutException("No file response");
                 }
                 if (end != null) {
                     throw new IOException("File channel closed", end);
@@ -189,6 +203,7 @@ final class SessionDispatcher {
             writingSince = System.nanoTime();
             FrameCodec.write(frame, output);
             output.flush();
+            lastActivity = System.nanoTime();
             synchronized (this) {
                 if (id != null && terminal == null) {
                     pending.put(id, System.nanoTime());
@@ -217,6 +232,10 @@ final class SessionDispatcher {
                 Thread.sleep(250);
                 long start = writingSince;
                 long now = System.nanoTime();
+                if (now - lastActivity >= idleNanos) {
+                    fail(new java.net.SocketTimeoutException("Idle connection"));
+                    return;
+                }
                 if (start != 0 && now - start >= WRITE_LIMIT) {
                     fail(new IOException("Write deadline exceeded"));
                     return;
@@ -232,6 +251,10 @@ final class SessionDispatcher {
         if (stop(reason)) {
             abort.run();
         }
+    }
+
+    boolean writing() {
+        return wire.isLocked();
     }
 
     synchronized boolean stop(IOException reason) {

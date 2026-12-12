@@ -28,7 +28,7 @@ class SessionDispatcherTest {
 
     @Test
     void backpressureAndShutdownFailQueuedMessagesWithoutDisclosure() throws Exception {
-        var d = new SessionDispatcher(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), () -> {});
+        var d = new SessionDispatcher(new ByteArrayInputStream(new byte[0]), new ByteArrayOutputStream(), () -> {}, 10000);
         for (int i = 0; i < 32; ++i) {
             d.enqueue("private-marker");
         }
@@ -46,7 +46,7 @@ class SessionDispatcherTest {
     @Test
     void ackDeadlineUnknownDuplicateAndLateAck() throws Exception {
         try (var input = new PipedInputStream(8192); var peer = new PipedOutputStream(input)) {
-            var d = new SessionDispatcher(input, new ByteArrayOutputStream(), () -> {});
+            var d = new SessionDispatcher(input, new ByteArrayOutputStream(), () -> {}, 10000);
             d.start();
             var first = d.enqueue("a");
             var second = d.enqueue("b");
@@ -67,11 +67,24 @@ class SessionDispatcherTest {
     }
 
     @Test
+    void partialFrameCannotKeepDuplexConnectionOpen() throws Exception {
+        try (var input = new PipedInputStream(); var peer = new PipedOutputStream(input)) {
+            var aborted = new CountDownLatch(1);
+            var d = new SessionDispatcher(input, new ByteArrayOutputStream(), aborted::countDown, 250);
+            d.start();
+            peer.write(0);
+            peer.flush();
+            assertTrue(aborted.await(3, TimeUnit.SECONDS));
+            assertFalse(d.snapshot().available());
+        }
+    }
+
+    @Test
     void duplicateAfterEvictionClosesOnlyOwningSession() throws Exception {
         try (var input = new PipedInputStream(8192); var peer = new PipedOutputStream(input)) {
             var closed = new CountDownLatch(1);
             var output = new ByteArrayOutputStream();
-            var d = new SessionDispatcher(input, output, closed::countDown);
+            var d = new SessionDispatcher(input, output, closed::countDown, 10000);
             d.start();
             var first = UUID.randomUUID();
             for (int n = 0; n < 501; n++) {

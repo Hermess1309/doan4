@@ -70,6 +70,7 @@ public final class ChatPanel extends JPanel {
         this.backend = backend;
         this.unread = unread;
         setBorder(BorderFactory.createEmptyBorder(8, 20, 12, 20));
+        peer.putClientProperty("html.disable", Boolean.TRUE);
         var header = new JPanel(new BorderLayout());
         header.add(peer);
         header.add(progress, BorderLayout.SOUTH);
@@ -202,7 +203,9 @@ public final class ChatPanel extends JPanel {
     private void validateDraft() {
         String text = input.getText();
         boolean oversized = text.getBytes(StandardCharsets.UTF_8).length > 16384;
-        send.setEnabled(active && !composing && !oversized && !text.isBlank());
+        boolean visible = text.codePoints().anyMatch(c -> !Character.isWhitespace(c)
+                && !Character.isSpaceChar(c) && Character.getType(c) != Character.FORMAT);
+        send.setEnabled(active && !composing && !oversized && visible);
         hint.setText(oversized ? "Tin nhắn vượt quá 16 KiB UTF-8." : HINT);
     }
 
@@ -235,9 +238,7 @@ public final class ChatPanel extends JPanel {
         negotiated |= active;
         input.setEnabled(active);
         connect.setVisible(!active);
-        if (active != input.isEditable() || !active) {
-            input.setEditable(active);
-        }
+        input.setEditable(active);
         validateDraft();
         if (!active) {
             peer.setText(negotiated ? "Phiên đã đóng" : "Trò chuyện bảo mật");
@@ -250,7 +251,8 @@ public final class ChatPanel extends JPanel {
             input.setText("");
             latest.setVisible(false);
         } else {
-            peer.setText((session.isRelay() ? "Relay" : "Direct LAN") + "   ·   " + session.remoteAddress()
+            String route = session.isRelay() ? session.remoteAddress() : "Direct LAN   ·   " + session.remoteAddress();
+            peer.setText(route
                     + "   ·   TLS 1.3   ·   Đã xác minh vân tay");
             empty.setText("Tin nhắn được mã hóa đầu cuối và chỉ lưu trong phiên này.");
             empty.setVisible(view.entries().isEmpty());
@@ -304,6 +306,7 @@ public final class ChatPanel extends JPanel {
         private final JTextArea text = new JTextArea();
         private final JLabel meta = new JLabel();
         private final boolean mine;
+        private ChatSnapshot.Status last;
         private final JPanel card;
 
         Bubble(ChatSnapshot.Entry entry) {
@@ -327,6 +330,7 @@ public final class ChatPanel extends JPanel {
             text.setLineWrap(true);
             text.setWrapStyleWord(true);
             text.setText(entry.text());
+            text.setCaretPosition(0);
             text.setFont(new java.awt.Font("Dialog", java.awt.Font.PLAIN, 15));
             meta.setFont(meta.getFont().deriveFont(11f));
             card.add(text);
@@ -349,6 +353,10 @@ public final class ChatPanel extends JPanel {
         }
 
         void status(ChatSnapshot.Entry entry) {
+            if (last == entry.status()) {
+                return;
+            }
+            last = entry.status();
             String label = switch (entry.status()) {
                 case PENDING -> "Đang gửi";
                 case SENT -> "Đã gửi";

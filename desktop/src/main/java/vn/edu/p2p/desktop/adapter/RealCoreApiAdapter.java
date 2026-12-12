@@ -1258,7 +1258,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                     }
                     long gen = ctx.generation();
                     String sId = ctx.sessionId();
-                    closeSessionIfMatches(ctx);
+                    finishFile(ctx);
                     TransferViewModel cancelledVm =
                             new TransferViewModel(
                                     transferId,
@@ -1752,7 +1752,16 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
     @Override
     public vn.edu.p2p.core.ChatSnapshot chatSnapshot(SessionViewModel session) {
         var ctx = chatContext(session);
-        return ctx == null ? vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE : ctx.session().chatSnapshot();
+        if (ctx == null) {
+            return vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE;
+        }
+        var snapshot = ctx.session().chatSnapshot();
+        // Idle client has no file worker to report remote EOF. Do not discard a buffered COMPLETE.
+        if (snapshot != vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE && !snapshot.available()
+                && !ctx.serverRole() && currentTransferVm.sessionGeneration() != ctx.generation()) {
+            disconnect(ctx.sessionId());
+        }
+        return snapshot;
     }
 
     @Override
