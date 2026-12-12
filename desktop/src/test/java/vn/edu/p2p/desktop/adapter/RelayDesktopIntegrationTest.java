@@ -563,6 +563,72 @@ class RelayDesktopIntegrationTest {
         return null;
     }
 
+    @Test
+    void legacySessionReplacesUnverifiedPromptEvenWithoutChatSnapshot() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});
+            var notice = (javax.swing.JLabel) named(panel, "chatNotice");
+            assertTrue(notice.getText().contains("Chưa có kết nối"));
+            panel.session(new SessionViewModel("file-only", "localhost", "", "", false,
+                    SessionState.SECURE_READY, "", 1));
+            assertTrue(notice.getText().contains("không hỗ trợ"));
+            assertFalse(named(panel, "chatInput").isEnabled());
+            panel.shutdown();
+        });
+    }
+
+    @Test
+    void newMessagesFollowBottomButPreserveReadingPosition() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var session = pairAndVerifyOverRelay();
+        var window = new AtomicReference<javax.swing.JFrame>();
+        var scroll = new AtomicReference<javax.swing.JScrollPane>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});
+                var frame = new javax.swing.JFrame();
+                window.set(frame);
+                frame.setContentPane(panel);
+                frame.setSize(780, 500);
+                panel.session(session.sender());
+                frame.setVisible(true);
+                scroll.set((javax.swing.JScrollPane) named(panel, "chatHistory"));
+            });
+            for (int i = 0; i < 28; ++i) {
+                assertTrue(receiverAdapter.sendChat(session.receiver(), "Kiểm tra xuống dòng tự động. ".repeat(9) + i));
+            }
+            waitForRows(scroll.get(), 28);
+            SwingUtilities.invokeAndWait(() -> {
+                var bar = scroll.get().getVerticalScrollBar();
+                assertTrue(bar.getMaximum() > bar.getVisibleAmount() + 100);
+                assertTrue(bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28);
+                bar.setValue(80);
+            });
+            assertTrue(receiverAdapter.sendChat(session.receiver(), "Tin mới"));
+            waitForRows(scroll.get(), 29);
+            SwingUtilities.invokeAndWait(() -> assertEquals(80, scroll.get().getVerticalScrollBar().getValue()));
+        } finally {
+            if (window.get() != null) {
+                SwingUtilities.invokeAndWait(window.get()::dispose);
+            }
+        }
+    }
+
+    private static void waitForRows(javax.swing.JScrollPane scroll, int expected) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+        while (System.nanoTime() < end) {
+            var count = new java.util.concurrent.atomic.AtomicInteger();
+            SwingUtilities.invokeAndWait(() -> count.set(
+                    ((javax.swing.JPanel) scroll.getViewport().getView()).getComponentCount()));
+            if (count.get() == expected) {
+                flushEdt();
+                return;
+            }
+            Thread.sleep(20);
+        }
+        org.junit.jupiter.api.Assertions.fail("Conversation did not render");
+    }
+
     private record PairedRelaySessions(SessionViewModel receiver, SessionViewModel sender) {}
 
     private PairedRelaySessions pairOverRelay() throws Exception {

@@ -70,6 +70,7 @@ public final class ChatPanel extends JPanel {
         this.backend = backend;
         this.unread = unread;
         setBorder(BorderFactory.createEmptyBorder(8, 20, 12, 20));
+        empty.setName("chatNotice");
         peer.putClientProperty("html.disable", Boolean.TRUE);
         var header = new JPanel(new BorderLayout());
         header.add(peer);
@@ -78,15 +79,22 @@ public final class ChatPanel extends JPanel {
         connect.addActionListener(e -> devices.run());
         add(header, BorderLayout.NORTH);
         rows.setLayout(new BoxLayout(rows, BoxLayout.Y_AXIS));
+        scroll.setName("chatHistory");
         scroll.setHorizontalScrollBarPolicy(JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
         scroll.getVerticalScrollBar().setUnitIncrement(22);
         scroll.getViewport().addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
+                // A scrollbar changes the available width, which may wrap every row again.
+                boolean follow = atBottom();
                 for (Bubble bubble : bubbles.values()) {
                     bubble.fit();
                 }
                 rows.revalidate();
+                scroll.validate();
+                if (follow) {
+                    bottom();
+                }
             }
         });
         var center = new JPanel(new BorderLayout());
@@ -187,6 +195,9 @@ public final class ChatPanel extends JPanel {
             previous = null;
             latest.setVisible(false);
         }
+        // An unverified session and a verified file-only peer share the same empty snapshot.
+        // The status copy must still change when the TLS state changes.
+        previous = null;
         session = next;
         refresh();
     }
@@ -263,8 +274,7 @@ public final class ChatPanel extends JPanel {
     }
 
     private void render(ChatSnapshot snapshot) {
-        var bar = scroll.getVerticalScrollBar();
-        boolean follow = bubbles.isEmpty() || bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28;
+        boolean follow = atBottom();
         var keep = new java.util.HashSet<UUID>();
         boolean added = false;
         for (var entry : snapshot.entries()) {
@@ -285,15 +295,19 @@ public final class ChatPanel extends JPanel {
             rows.remove(item.getValue());
             return true;
         });
-        if (added && follow) {
-            SwingUtilities.invokeLater(() -> {
-                if (previous == snapshot) {
-                    bottom();
-                }
-            });
-        } else if (added) {
-            latest.setVisible(true);
+        if (added) {
+            latest.setVisible(!follow);
+            rows.revalidate();
+            scroll.validate();
+            if (follow) {
+                bottom();
+            }
         }
+    }
+
+    private boolean atBottom() {
+        var bar = scroll.getVerticalScrollBar();
+        return bubbles.isEmpty() || bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28;
     }
 
     private void bottom() {
@@ -329,8 +343,10 @@ public final class ChatPanel extends JPanel {
             text.setOpaque(false);
             text.setLineWrap(true);
             text.setWrapStyleWord(true);
+            // An incoming caret update must never scroll the outer conversation viewport.
+            ((javax.swing.text.DefaultCaret) text.getCaret())
+                    .setUpdatePolicy(javax.swing.text.DefaultCaret.NEVER_UPDATE);
             text.setText(entry.text());
-            text.setCaretPosition(0);
             text.setFont(new java.awt.Font("Dialog", java.awt.Font.PLAIN, 15));
             meta.setFont(meta.getFont().deriveFont(11f));
             card.add(text);
