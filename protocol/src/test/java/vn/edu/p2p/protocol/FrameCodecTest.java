@@ -31,7 +31,7 @@ class FrameCodecTest {
     void wireVectorFixesByteOrderLengthVersionAndTypeIds() throws IOException {
         assertArrayEquals(new byte[] {0, 0, 0, 4, 1, 1, 65, 66},
                 FrameCodec.encode(new Message(MessageType.OFFER, new byte[] {65, 66})));
-        assertArrayEquals(new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9},
+        assertArrayEquals(new int[] {1, 2, 3, 4, 5, 6, 7, 8, 9, 16, 17},
                 Arrays.stream(MessageType.values()).mapToInt(MessageType::id).toArray());
         assertMessage(new Message(MessageType.CHUNK, new byte[] {-1}),
                 FrameCodec.decode(new byte[] {0, 0, 0, 3, 1, 4, -1}));
