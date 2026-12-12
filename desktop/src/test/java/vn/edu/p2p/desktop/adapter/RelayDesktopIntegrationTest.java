@@ -288,6 +288,8 @@ class RelayDesktopIntegrationTest {
         assertThrows(ExecutionException.class, () -> senderVerify.get(10, TimeUnit.SECONDS));
         assertThrows(ExecutionException.class, () -> receiverVerify.get(10, TimeUnit.SECONDS));
 
+        assertFalse(senderAdapter.sendChat(paired.sender(), "blocked"));
+        assertFalse(receiverAdapter.chatSnapshot(paired.receiver()).available());
         Path sample = workspaceDir.resolve("never-sent.txt");
         Files.writeString(sample, "secret", StandardCharsets.UTF_8);
         assertThrows(
@@ -457,6 +459,174 @@ class RelayDesktopIntegrationTest {
                 SwingUtilities.invokeAndWait(() -> receiverFrameRef.get().dispose());
             }
         }
+    }
+
+    @Test
+    void chatIsScopedToOneVerifiedGenerationEvenAcrossReconnect() throws Exception {
+        var a = pairAndVerifyOverRelay();
+        assertTrue(senderAdapter.chatSnapshot(a.sender()).available());
+        for (int i = 0; i < 16; i++) {
+            assertTrue(senderAdapter.sendChat(a.sender(), "Xin chào 🌏 " + i));
+            assertTrue(receiverAdapter.sendChat(a.receiver(), "Cảm ơn " + i));
+        }
+        awaitChat(senderAdapter, a.sender(), 16);
+        awaitChat(receiverAdapter, a.receiver(), 16);
+        senderAdapter.disconnect(a.sender().sessionId()).get(5, TimeUnit.SECONDS);
+        receiverAdapter.disconnect(a.receiver().sessionId()).get(5, TimeUnit.SECONDS);
+        var b = pairAndVerifyOverRelay();
+        assertFalse(senderAdapter.sendChat(a.sender(), "stale"));
+        assertFalse(receiverAdapter.chatSnapshot(a.receiver()).available());
+        assertTrue(receiverAdapter.chatSnapshot(b.receiver()).entries().isEmpty());
+        assertTrue(senderAdapter.sendChat(b.sender(), "new"));
+        assertTrue(receiverAdapter.sendChat(b.receiver(), "reply"));
+        awaitChat(receiverAdapter, b.receiver(), 1);
+        awaitChat(senderAdapter, b.sender(), 1);
+        assertEquals(2, senderAdapter.chatSnapshot(b.sender()).entries().size());
+    }
+
+    private static void awaitChat(RealCoreApiAdapter api, SessionViewModel vm, int count) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            var view = api.chatSnapshot(vm);
+            if (view.received() == count && view.entries().stream().filter(e ->
+                    e.status() == vn.edu.p2p.core.ChatSnapshot.Status.DELIVERED).count() == count) {
+                return;
+            }
+            Thread.sleep(5);
+        }
+        org.junit.jupiter.api.Assertions.fail("Missing duplex messages or acknowledgements");
+    }
+
+    @Test
+    void composerRequiresVerificationAndUsesPlainTextAndImeGuard() throws Exception {
+        var session = pairAndVerifyOverRelay();
+        var unread = new java.util.concurrent.atomic.AtomicLong();
+        var panel = new AtomicReference<vn.edu.p2p.desktop.view.screens.ChatPanel>();
+        String literal = "<html><b>Xin chào 🌍</b></html>\nDòng thứ hai";
+        SwingUtilities.invokeAndWait(() -> {
+            var chat = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, unread::set, () -> {});
+            panel.set(chat);
+            var input = (javax.swing.JTextArea) named(chat, "chatInput");
+            var submit = (javax.swing.JButton) named(chat, "chatSend");
+            assertFalse(input.isEnabled());
+            assertFalse(submit.isEnabled());
+            chat.session(session.sender());
+            assertTrue(input.isEnabled());
+            input.setText("  \n\t");
+            assertFalse(submit.isEnabled());
+            input.setText("界".repeat(6000));
+            assertFalse(submit.isEnabled());
+            input.setText(literal);
+            assertTrue(submit.isEnabled());
+            assertEquals(javax.swing.text.DefaultEditorKit.insertBreakAction,
+                    input.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("shift ENTER")));
+            var key = input.getInputMap().get(javax.swing.KeyStroke.getKeyStroke("ENTER"));
+            var enter = input.getActionMap().get(key);
+            var ime = input.getInputMethodListeners()[0];
+            ime.inputMethodTextChanged(new java.awt.event.InputMethodEvent(input,
+                    java.awt.event.InputMethodEvent.INPUT_METHOD_TEXT_CHANGED,
+                    new java.text.AttributedString("â").getIterator(), 0, null, null));
+            enter.actionPerformed(null);
+            assertEquals(literal, input.getText());
+            ime.inputMethodTextChanged(new java.awt.event.InputMethodEvent(input,
+                    java.awt.event.InputMethodEvent.INPUT_METHOD_TEXT_CHANGED, null, 0, null, null));
+            enter.actionPerformed(null);
+            assertTrue(input.getText().isEmpty());
+        });
+        assertTrue(receiverAdapter.sendChat(session.receiver(), literal));
+        awaitChat(senderAdapter, session.sender(), 1);
+        awaitChat(receiverAdapter, session.receiver(), 1);
+        assertTrue(receiverAdapter.chatSnapshot(session.receiver()).entries().stream()
+                .anyMatch(e -> e.status() == vn.edu.p2p.core.ChatSnapshot.Status.RECEIVED && literal.equals(e.text())));
+        SwingUtilities.invokeAndWait(() -> {
+            var chat = panel.get();
+            chat.refresh();
+            assertEquals(1, unread.get());
+            chat.shutdown();
+            assertEquals(0, unread.get());
+            assertFalse(named(chat, "chatInput").isEnabled());
+        });
+    }
+
+    private static java.awt.Component named(java.awt.Container root, String name) {
+        for (var child : root.getComponents()) {
+            if (name.equals(child.getName())) {
+                return child;
+            }
+            if (child instanceof java.awt.Container container) {
+                var found = named(container, name);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    @Test
+    void legacySessionReplacesUnverifiedPromptEvenWithoutChatSnapshot() throws Exception {
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});
+            var notice = (javax.swing.JLabel) named(panel, "chatNotice");
+            assertTrue(notice.getText().contains("Chưa có kết nối"));
+            panel.session(new SessionViewModel("file-only", "localhost", "", "", false,
+                    SessionState.SECURE_READY, "", 1));
+            assertTrue(notice.getText().contains("không hỗ trợ"));
+            assertFalse(named(panel, "chatInput").isEnabled());
+            panel.shutdown();
+        });
+    }
+
+    @Test
+    void newMessagesFollowBottomButPreserveReadingPosition() throws Exception {
+        Assumptions.assumeFalse(GraphicsEnvironment.isHeadless());
+        var session = pairAndVerifyOverRelay();
+        var window = new AtomicReference<javax.swing.JFrame>();
+        var scroll = new AtomicReference<javax.swing.JScrollPane>();
+        try {
+            SwingUtilities.invokeAndWait(() -> {
+                var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});
+                var frame = new javax.swing.JFrame();
+                window.set(frame);
+                frame.setContentPane(panel);
+                frame.setSize(780, 500);
+                panel.session(session.sender());
+                frame.setVisible(true);
+                scroll.set((javax.swing.JScrollPane) named(panel, "chatHistory"));
+            });
+            for (int i = 0; i < 28; ++i) {
+                assertTrue(receiverAdapter.sendChat(session.receiver(), "Kiểm tra xuống dòng tự động. ".repeat(9) + i));
+            }
+            waitForRows(scroll.get(), 28);
+            SwingUtilities.invokeAndWait(() -> {
+                var bar = scroll.get().getVerticalScrollBar();
+                assertTrue(bar.getMaximum() > bar.getVisibleAmount() + 100);
+                assertTrue(bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28);
+                bar.setValue(80);
+            });
+            assertTrue(receiverAdapter.sendChat(session.receiver(), "Tin mới"));
+            waitForRows(scroll.get(), 29);
+            SwingUtilities.invokeAndWait(() -> assertEquals(80, scroll.get().getVerticalScrollBar().getValue()));
+        } finally {
+            if (window.get() != null) {
+                SwingUtilities.invokeAndWait(window.get()::dispose);
+            }
+        }
+    }
+
+    private static void waitForRows(javax.swing.JScrollPane scroll, int expected) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
+        while (System.nanoTime() < end) {
+            var count = new java.util.concurrent.atomic.AtomicInteger();
+            SwingUtilities.invokeAndWait(() -> count.set(
+                    ((javax.swing.JPanel) scroll.getViewport().getView()).getComponentCount()));
+            if (count.get() == expected) {
+                flushEdt();
+                return;
+            }
+            Thread.sleep(20);
+        }
+        org.junit.jupiter.api.Assertions.fail("Conversation did not render");
     }
 
     private record PairedRelaySessions(SessionViewModel receiver, SessionViewModel sender) {}

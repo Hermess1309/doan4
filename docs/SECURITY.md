@@ -1,6 +1,6 @@
 # Nền tảng bảo mật M2
 
-M2 cung cấp identity/kênh TLS; M3 đã tích hợp vào core và CLI truyền file localhost (xem CORE_API.md/DEMO.md). M6 có relay TCP opaque (RELAY.md), vẫn dùng nguyên crypto M2; chưa có P2pEngine async đầy đủ. Không chỉnh desktop. Hướng dẫn này mô tả đúng API hiện tại, không hứa một kênh đã xác thực khi người dùng chưa kiểm tra fingerprint.
+M2 cung cấp identity/kênh TLS; M3 đã tích hợp vào core và CLI truyền file localhost (xem CORE_API.md/DEMO.md). M6 có relay TCP opaque (RELAY.md), vẫn dùng nguyên crypto M2; chưa có P2pEngine async đầy đủ. Hướng dẫn này mô tả đúng API hiện tại, không hứa một kênh đã xác thực khi người dùng chưa kiểm tra fingerprint.
 
 ## Tạo identity trên Windows với JDK 21
 
@@ -86,3 +86,13 @@ SO_TIMEOUT là giới hạn chờ từng read, không phải deadline toàn bộ
 Nguồn chuẩn: [keytool JDK 21](https://docs.oracle.com/en/java/javase/21/docs/specs/man/keytool.html), [SSLSocketFactory layering](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/SSLSocketFactory.html), [X509ExtendedTrustManager](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/X509ExtendedTrustManager.html), [X509Certificate](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/cert/X509Certificate.html).
 
 M3 giữ nguyên toàn bộ mô hình pre-pin/TLS M2. File transfer không thay thế pinning; full schema/state/đường dẫn và no-overwrite tại SPEC/CORE_API. CLI chỉ hỗ trợ password console hoặc tên biến môi trường do người dùng chỉ định, không nhận giá trị password trong argv. Chỉ file đã hash/size đúng mới được công bố; data trên đĩa không được TLS mã hóa sau khi lưu.
+
+## Biên bảo mật của chat
+
+Hai đầu có thể đề nghị ALPN `p2p-chat/1`. Không dùng ALPN, IP, tên hiển thị hay mã ghép làm bằng chứng danh tính. Phải đối chiếu đủ fingerprint SHA-256 của chứng chỉ qua kênh độc lập. Chính TLS 1.3 xác minh hai đầu và bảo vệ tính toàn vẹn khi thương lượng. Khi thiếu ALPN, không phát frame chat thử. Không có đường truyền plaintext dự phòng.
+
+Bộ giải mã giới hạn kích thước trước khi cấp phát payload và kiểm tra UUID v4, UTF-8 nghiêm ngặt, nội dung trắng và UUID trùng. ACK sai định dạng kết thúc phiên. ACK đúng định dạng nhưng lạ, trễ, trùng hoặc dành cho tin chưa bắt đầu ghi không đổi trạng thái. ACK có thể đến giữa write và lúc flush trả về, Core chỉ công nhận khi flush thành công. Peer đã xác thực vẫn có thể nói dối về việc đã nhận, ACK không chứng minh con người đã đọc.
+
+Khi đầy hàng đợi, từ chối tin cục bộ. Đóng phiên nếu không xếp được ACK hoặc inbox tệp tắc 10 giây. Sau khi xác minh chat, bộ giám sát kiểm tra hoạt động frame hai chiều mỗi 250 ms thay vì hết hạn riêng luồng đọc trong khi đang gửi tệp. Desktop dùng 60 giây không hoạt động, giới hạn ghi 30 giây và hạn chờ phản hồi tệp riêng. Relay vẫn áp dụng giới hạn độc lập. Không thay đổi timeout bắt tay hay đường tệp cũ.
+
+Không ghi log nội dung, không thực thi liên kết, không dùng HTML cho nội dung. Tin tồn tại trong RAM hai đầu. Không cam kết xóa vật lý chuỗi JVM, bảo vệ thiết bị đã bị chiếm quyền hoặc che giấu địa chỉ, độ dài và thời điểm gửi. Relay thấy thông tin ghép nối và lưu lượng TLS, không có khóa phiên. Test WireTap kiểm tra byte thực trên đường truyền, không thay thế kiểm toán mật mã.

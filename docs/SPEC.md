@@ -4,7 +4,7 @@
 
 Sinh viên làm cá nhân trong 15 ngày làm việc, 3–4 giờ/ngày (45–60 giờ), có Codex phụ trách backend và Antigravity phụ trách desktop. Mục tiêu bắt buộc: CLI/desktop và demo truyền file thật trên Windows 10/11 và Ubuntu Linux, có test và bằng chứng bảo mật. macOS ngoài phạm vi MVP 15 ngày; CI chỉ Windows/Ubuntu.
 
-M0–M3 đã hoàn tất trên backend; M6-MVP (ưu tiên trước M4) bổ sung TCP relay có giới hạn và truyền file qua TLS 1.3 đầu cuối. Resume và UI tích hợp chưa triển khai trong branch này; public Internet và demo hai OS còn chờ nghiệm thu. Xem RELAY.md; không tự chuyển sang M4.
+M0–M3 đã hoàn tất trên backend; M6-MVP (ưu tiên trước M4) bổ sung TCP relay có giới hạn và truyền file qua TLS 1.3 đầu cuối. Desktop tích hợp LAN, Relay và chat theo D015. Resume và thử nghiệm Internet công cộng nằm ngoài đợt này. Xem RELAY.md; không tự chuyển sang M4.
 
 ## Kiến trúc
 
@@ -12,7 +12,7 @@ Luồng LAN: `Peer A (core/crypto) <--- TCP + TLS 1.3 ---> Peer B (core/crypto)`
 
 Luồng Internet: `Peer A <-- TCP --> Relay <-- TCP --> Peer B`; hai TCP socket được relay ghép thành đường byte hai chiều. Sau ghép phiên, TLS 1.3 chạy xuyên đường này, đầu cuối vẫn là A và B. Relay không tạo SSLSocket để kết thúc phiên TLS peer.
 
-Dependency tĩnh (`A -> B`: A dùng B): `core -> protocol, crypto`; `relay -> protocol`; `cli -> core, relay`; `desktop -> core`. protocol/crypto không phụ thuộc module khác. Không vòng dependency, không Swing/AWT trong core, không UI trong protocol.
+Dependency tĩnh (`A -> B`: A dùng B): `core -> protocol, crypto`; `relay -> protocol`; `cli -> core, relay`; `desktop -> core, relay`. protocol/crypto không phụ thuộc module khác. Không vòng dependency, không Swing/AWT trong core, không UI trong protocol.
 
 Trong M0 mọi module dùng chung cấu hình Java/JUnit/Spotless ở root. cli/desktop có entry point placeholder; không có socket được mở. Không thêm FlatLaf trước công việc UI.
 
@@ -151,3 +151,9 @@ M3 đã có localhost integration/CLI demo và CI, **chưa có bằng chứng tr
 ## Relay M6-MVP — socket handoff
 
 M6 được ưu tiên trước M4 theo yêu cầu người dùng. Giữ nguyên M2/M3: relay chỉ routing và byte forwarding, hai peer pin chứng chỉ độc lập và mutual TLS 1.3 trước OFFER. Core bổ sung `PeerNode.TlsRole { CLIENT, SERVER }` và `attach(Socket, TlsRole, int ioTimeoutMillis)` nhận quyền sở hữu socket đã kết nối (kể cả khi thất bại), trả TransferSession PENDING_VERIFICATION. Không expose crypto types, không thêm dependency core -> relay; CLI gọi RelayClient rồi handoff vào core. Vai trò CREATE/receiver là TLS SERVER, JOIN/sender là TLS CLIENT; cả hai TCP đều outbound. Desktop không sửa trong M6.
+
+## Chat bảo mật v1
+
+TransferSession.verifyWithChat đề nghị ALPN `p2p-chat/1` bên trong TLS 1.3 mutual pinning. Chỉ khi xác minh thành công và chọn đúng ALPN mới cho phép sendChat và nhận chat. verify cũ hoặc thiếu ALPN giữ nguyên giao thức tệp. chatSnapshot trả trạng thái cục bộ bất biến, giới hạn 500 tin và 1 MiB nội dung UTF-8 trong RAM.
+
+Giữ frame v1 big-endian. CHAT_MESSAGE (16) gồm UUID v4 16 byte và 1–16384 byte UTF-8 hợp lệ, không trống. CHAT_ACK (17) chỉ gồm UUID tương ứng. Danh tính lấy từ TLS. ACK xác nhận ứng dụng đã nhận, không xác nhận đã đọc. Tin chờ gửi → đã ghi → đã nhận ACK hoặc thất bại. Không tự gửi lại. Chat được xen giữa các chunk qua Direct lẫn Relay mà không đổi SHA-256 hay luật xuất bản tệp.

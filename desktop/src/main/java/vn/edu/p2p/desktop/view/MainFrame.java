@@ -22,6 +22,7 @@ import vn.edu.p2p.desktop.model.SessionViewModel.SessionState;
 import vn.edu.p2p.desktop.model.TransferViewModel;
 import vn.edu.p2p.desktop.util.Formatters;
 import vn.edu.p2p.desktop.util.ValidationUtils;
+import vn.edu.p2p.desktop.view.screens.ChatPanel;
 import vn.edu.p2p.desktop.view.screens.DashboardPanel;
 import vn.edu.p2p.desktop.view.screens.DevicesPanel;
 import vn.edu.p2p.desktop.view.screens.SecurityPanel;
@@ -47,6 +48,7 @@ public class MainFrame extends JFrame {
     private final HeaderPanel headerPanel;
     private final StatusBarPanel statusBarPanel;
 
+    private final ChatPanel chatPanel;
     private final DashboardPanel dashboardPanel;
     private final DevicesPanel devicesPanel;
     private final TransfersPanel transfersPanel;
@@ -104,6 +106,8 @@ public class MainFrame extends JFrame {
         statusBarPanel = new StatusBarPanel();
 
         // Khởi tạo các màn hình con
+        chatPanel = new ChatPanel(() -> adapter, sidebarPanel::unread,
+                () -> navigateToTab(SidebarPanel.TAB_DEVICES));
         dashboardPanel = new DashboardPanel();
         devicesPanel = new DevicesPanel();
         transfersPanel = new TransfersPanel();
@@ -195,6 +199,7 @@ public class MainFrame extends JFrame {
         // Vùng chứa CardLayout
         cardLayout = new CardLayout();
         cardsPanel = new JPanel(cardLayout);
+        cardsPanel.add(chatPanel, SidebarPanel.TAB_CHAT);
         cardsPanel.add(dashboardPanel, SidebarPanel.TAB_DASHBOARD);
         cardsPanel.add(devicesPanel, SidebarPanel.TAB_DEVICES);
         cardsPanel.add(transfersPanel, SidebarPanel.TAB_TRANSFERS);
@@ -313,6 +318,7 @@ public class MainFrame extends JFrame {
     }
 
     public void shutdownResources() {
+        chatPanel.shutdown();
         if (!resourcesClosed.compareAndSet(false, true)) {
             return;
         }
@@ -398,6 +404,10 @@ public class MainFrame extends JFrame {
         cardLayout.show(cardsPanel, tabKey);
         sidebarPanel.setSelectedTab(tabKey);
         switch (tabKey) {
+            case SidebarPanel.TAB_CHAT -> {
+                headerPanel.setTitle("Trò chuyện");
+                chatPanel.refresh();
+            }
             case SidebarPanel.TAB_DASHBOARD -> headerPanel.setTitle("Tổng quan & Gửi tệp tin");
             case SidebarPanel.TAB_DEVICES -> headerPanel.setTitle("Quản lý Thiết bị & Kết nối");
             case SidebarPanel.TAB_TRANSFERS -> headerPanel.setTitle("Tiến trình truyền tải tệp tin");
@@ -459,6 +469,7 @@ public class MainFrame extends JFrame {
         }
 
         this.currentSession = candidate;
+        chatPanel.session(candidate);
         dashboardPanel.updateSessionState(currentSession);
         devicesPanel.updateSession(currentSession);
         securityPanel.updateSession(currentSession);
@@ -553,6 +564,7 @@ public class MainFrame extends JFrame {
         }
 
         this.currentTransfer = (transfer != null) ? transfer : TransferViewModel.createIdle();
+        chatPanel.transfer(currentTransfer);
         dashboardPanel.updateTransferProgress(currentTransfer);
         transfersPanel.updateTransferProgress(currentTransfer);
         statusBarPanel.setNetworkSpeed("Tốc độ: " + currentTransfer.getFormattedSpeed());

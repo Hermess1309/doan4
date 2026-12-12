@@ -128,3 +128,12 @@ Relay hai mạng: chờ M6 triển khai signaling/byte tunnel và CLI/API relay 
 ## M6 — Relay
 
 Lệnh relay-server/relay-receive/relay-send, pairing, strict pinning/TLS và điều kiện public server tại [RELAY](RELAY.md). Demo direct bên trên giữ nguyên. Localhost không chứng minh truyền qua Internet hoặc hai OS thật.
+
+## Demo chat trên Windows và Ubuntu
+
+1. Dùng JDK 21 trên cả hai máy. Tạo hai danh tính riêng bằng lần chạy Desktop đầu tiên. Không sao chép keystore. Trên Windows, nếu thư mục cũ có ACL không an toàn, dùng `desktop.bat "--store=$env:LOCALAPPDATA\P2pChatDemo\peer.p12"` với thư mục riêng mới. Trên Ubuntu dùng `./desktop/bin/desktop` trong thư mục đã cài. Không hạ quyền bảo vệ thư mục cũ.
+2. Trong Thiết bị & Mạng, bên gửi kết nối IP và cổng nhận. Khi dùng Relay, chạy `cli/bin/cli relay-server --host <IP-của-relay> --port 48532` trên máy có thể truy cập, bên nhận tạo mã và bên gửi tham gia.
+3. Trao đổi fingerprint qua kênh tin cậy khác và nhập đủ chuỗi ở cả hai bên. Thử pin sai trong phiên riêng, nút Gửi phải bị khóa. Tạo phiên mới với pin đúng.
+4. Mở Trò chuyện, gửi tiếng Việt và emoji hai chiều, kiểm tra Đã nhận. Để một bên ở Tổng quan để kiểm tra số tin chưa đọc. Không coi đây là xác nhận đã đọc.
+5. Từ Tổng quan, gửi tệp lớn vào đích mới. Trong lúc truyền, mở lại Trò chuyện ở cả hai máy và gửi tiếp. Đối chiếu `Get-FileHash -Algorithm SHA256` với `sha256sum`. Đổi vai trò, thử lại qua Relay. Thử ngắt giữa chừng, xác nhận đích chưa xuất bản và phiên sau không có tin cũ.
+6. Kết thúc tệp cũng kết thúc chat. Phiên CLI chỉ truyền tệp, không bật chat. Test tự động hai chiều có trong RelayTransferTest.duplexChatWhileStreaming và RelayDesktopIntegrationTest.

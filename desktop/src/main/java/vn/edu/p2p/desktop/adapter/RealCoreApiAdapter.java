@@ -838,7 +838,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
 
                     try {
                         SessionInfo verifiedInfo =
-                                ctx.session().verify(UUID.fromString(ctx.sessionId()), canonicalPin);
+                                ctx.session().verifyWithChat(UUID.fromString(ctx.sessionId()), canonicalPin);
                         if (verifiedInfo.state() != SessionInfo.State.VERIFIED) {
                             throw new IOException("Bắt tay TLS không đạt trạng thái VERIFIED.");
                         }
@@ -1072,7 +1072,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         }
                         throw new CompletionException(e);
                     } finally {
-                        closeSessionIfMatches(ctx);
+                        finishFile(ctx);
                     }
                 });
     }
@@ -1193,7 +1193,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         }
                         throw new CompletionException(e);
                     } finally {
-                        closeSessionIfMatches(ctx);
+                        finishFile(ctx);
                     }
                 });
     }
@@ -1219,7 +1219,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                     } catch (IOException ignored) {
                     } finally {
                         boolean stillCurrent = isCurrentContext(ctx);
-                        closeSessionIfMatches(ctx);
+                        finishFile(ctx);
                         if (stillCurrent) {
                             TransferViewModel rejectedVm =
                                     new TransferViewModel(
@@ -1258,7 +1258,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                     }
                     long gen = ctx.generation();
                     String sId = ctx.sessionId();
-                    closeSessionIfMatches(ctx);
+                    finishFile(ctx);
                     TransferViewModel cancelledVm =
                             new TransferViewModel(
                                     transferId,
@@ -1741,6 +1741,45 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
         }
     }
 
+    private ActiveSessionContext chatContext(SessionViewModel view) {
+        if (view == null || !view.isReadyToTransfer()) {
+            return null;
+        }
+        var ctx = getCurrentContextIfMatches(view.sessionId());
+        return ctx != null && ctx.generation() == view.sessionGeneration() ? ctx : null;
+    }
+
+    @Override
+    public vn.edu.p2p.core.ChatSnapshot chatSnapshot(SessionViewModel session) {
+        var ctx = chatContext(session);
+        if (ctx == null) {
+            return vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE;
+        }
+        var snapshot = ctx.session().chatSnapshot();
+        // Idle client has no file worker to report remote EOF. Do not discard a buffered COMPLETE.
+        if (snapshot != vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE && !snapshot.available()
+                && !ctx.serverRole() && currentTransferVm.sessionGeneration() != ctx.generation()) {
+            disconnect(ctx.sessionId());
+        }
+        return snapshot;
+    }
+
+    @Override
+    public boolean sendChat(SessionViewModel session, String text) {
+        synchronized (sessionLock) {
+            var ctx = chatContext(session);
+            if (ctx == null) {
+                return false;
+            }
+            try {
+                ctx.session().sendChat(text);
+                return true;
+            } catch (IOException rejected) {
+                return false;
+            }
+        }
+    }
+
     private ActiveSessionContext getCurrentContextIfMatches(String sessionId) {
         synchronized (sessionLock) {
             if (!running.get() || activeContext == null || sessionId == null || sessionId.isBlank()) {
@@ -1767,6 +1806,11 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
         }
         PendingRelayContext current = this.activeRelayTicket;
         return current == relayCtx && activeGeneration.get() == relayCtx.generation;
+    }
+
+    private void finishFile(ActiveSessionContext ctx) {
+        closeSessionIfMatches(ctx);
+        dispatchSessionUpdate(ctx.generation(), SessionViewModel.createDisconnected(ctx.generation()));
     }
 
     private void closeSessionIfMatches(ActiveSessionContext ctx) {

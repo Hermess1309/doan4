@@ -74,6 +74,10 @@ public final class FrameCodec {
             throw new ProtocolException("Unsupported protocol version: " + version);
         }
         MessageType type = MessageType.fromId(data.readUnsignedByte());
+        if ((type == MessageType.CHAT_MESSAGE && length - 2 > ChatPayloads.ID_BYTES + ChatPayloads.MAX_BYTES)
+                || (type == MessageType.CHAT_ACK && length - 2 > ChatPayloads.ID_BYTES)) {
+            throw new ProtocolException("Oversized chat frame");
+        }
         // Never allocate the payload until length, version and type have been validated.
         byte[] payload = new byte[(int) length - 2];
         data.readFully(payload);

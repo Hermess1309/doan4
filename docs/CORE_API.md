@@ -22,7 +22,7 @@
 | TransferProgress | transferId, direction SEND/RECEIVE, state, bytesTransferred/totalBytes |
 | TransferResult | Chỉ có kết quả thành công: ID, bytes, SHA-256, savedTo Optional (rỗng ở sender) |
 
-Core không có event dispatcher/background thread riêng. Các thao tác blocking chạy trên worker của CLI/adapter; hai peer phải chạy accept/connect và verify đồng thời trên hai worker/process để handshake tiến triển. Dùng một worker operation/connection, một file duy nhất. send/accept/reject kết thúc connection; không tái dùng để gửi file thứ hai. Accept/reject tiêu thụ quyết định một lần; gọi trùng không tạo hai receiver. Caller luôn dùng try-with-resources và close khi bỏ offer/đóng UI.
+Đường verify chỉ truyền tệp không có dispatcher riêng. Các thao tác blocking chạy trên worker của CLI/adapter; hai peer phải chạy accept/connect và verify đồng thời trên hai worker/process để handshake tiến triển. Dùng một worker operation/connection, một file duy nhất. send/accept/reject kết thúc connection; không tái dùng để gửi file thứ hai. Accept/reject tiêu thụ quyết định một lần; gọi trùng không tạo hai receiver. Caller luôn dùng try-with-resources và close khi bỏ offer/đóng UI.
 
 ## Mapping với hợp đồng UI đề xuất
 
@@ -55,3 +55,18 @@ Phân công không đổi: Antigravity sửa desktop/UI_SPEC và adapter, Codex 
 PeerNode.TlsRole.CLIENT/SERVER và attach(Socket, TlsRole, int ioTimeoutMillis) nhận quyền sở hữu socket đã kết nối, kể cả khi tham số/prepare thất bại. Không giữ reference để đọc/ghi socket sau attach. Trả TransferSession PENDING_VERIFICATION; các phương thức info/verify/send/receiveOffer/accept/reject không đổi. Role TLS không dựa vào TCP initiator: receiver CREATE dùng SERVER, sender JOIN dùng CLIENT dù cả hai TCP outbound. Pin độc lập phải có trước handshake.
 
 Core không phụ thuộc relay; CLI dùng RelayClient.create/awaitPair hoặc join rồi attach. Public socket API là boundary cho adapter tương lai, không thêm relay stub hoặc desktop dependency trong task này. Tất cả blocking I/O chạy worker, đóng pending ticket/session để từ chối/hủy, UUID verification chỉ đúng phiên. Xem RELAY.md về ownership, thời hạn, rate-limit, lệnh và giới hạn bảo mật. Không thay API M3 hiện có hoặc triển khai P2pEngine/Resume.
+
+## Chat theo phiên
+
+| API | Hợp đồng |
+|---|---|
+| `TransferSession.verifyWithChat(UUID, String)` | Thay cho verify ở cả hai đầu nếu muốn chat. Chạy trên worker. Giữ nguyên kiểm tra UUID, chứng chỉ, TLS 1.3 và pin trước khi tạo stream. |
+| `TransferSession.chatSnapshot()` | Không đọc socket. Trả ChatSnapshot bất biến gồm available, received (tổng số đã nhận trong phiên) và entries. Khi không đàm phán chat, available luôn false. |
+| `TransferSession.sendChat(String)` | Kiểm tra dữ liệu và xếp hàng cục bộ, trả UUID. Ném IOException nếu sai, đầy hoặc chưa sẵn sàng. Không chờ I/O mạng hoặc ACK. |
+| `ChatSnapshot.Entry` | id, text, time cục bộ và status. Không log nội dung. Lưu snapshot ở phía gọi cũng giữ chuỗi trong RAM, nên giải phóng khi đổi phiên. |
+
+PENDING là đã xếp hàng. SENT chỉ xuất hiện sau flush. DELIVERED cần ACK của đúng UUID do ứng dụng bên kia gửi. FAILED biểu thị mất kết nối trước xác nhận hoặc quá hạn ACK 15 giây. Không suy ra đối tác chưa nhận và không tự gửi lại. RECEIVED là tin đến. Khi đóng, Core đánh dấu tin chờ thất bại và ngừng nhận tin mới. UI bỏ lịch sử cùng phiên, không lưu xuống đĩa.
+
+SessionDispatcher sở hữu luồng đọc TLS duy nhất, phân các frame chat, ACK và tệp. Worker tệp chờ tối đa 8 frame trong inbox. Worker chat dùng FIFO 64 frame gồm cả ACK, tối đa 32 tin cục bộ chưa xác nhận. Khóa công bằng bao quanh một lần ghi frame và flush, không bao quanh thao tác đọc, băm hoặc toàn bộ tệp. Nếu EOF theo sát COMPLETE hoặc REJECT, worker vẫn lấy được phản hồi đã đệm.
+
+Lịch sử giữ tối đa 500 tin và 1 MiB nội dung UTF-8, ưu tiên giữ tin đang chờ. Tối đa 65.536 UUID tin mỗi phiên, tính cả tin đã bị loại khỏi lịch sử. Giới hạn bộ nhớ này không bao gồm chi phí đối tượng JVM. Không có hàng đợi riêng cho từng callback Swing.
