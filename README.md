@@ -11,6 +11,14 @@
 
 ---
 
+## Trò chuyện bảo mật trên Desktop
+
+Hai máy dùng bản hỗ trợ chat có thể nhắn tin hai chiều qua Direct LAN hoặc Relay, kể cả khi đang truyền tệp. Sau khi đối chiếu vân tay và xác minh TLS 1.3, mở **Trò chuyện**. Enter gửi, Shift + Enter xuống dòng. “Đã nhận” nghĩa là ứng dụng bên kia đã xác nhận, chưa cho biết người dùng đã đọc hay chưa.
+
+Mỗi tin tối đa 16 KiB UTF-8. Lịch sử chỉ trong RAM, tối đa 500 tin và 1 MiB nội dung mỗi phiên. Kết thúc tệp sẽ đóng phiên. Phiên bản cũ và CLI tiếp tục truyền tệp mà không cần chat.
+
+Xem [hướng dẫn demo](docs/DEMO.md), [giao thức](docs/SPEC.md), [API](docs/CORE_API.md) và [giới hạn bảo mật](docs/SECURITY.md).
+
 ## Thông tin đồ án
 
 - **Trường:** Trường Đại học Công nghệ Thông tin và Truyền thông Việt – Hàn (VKU) — Đại học Đà Nẵng

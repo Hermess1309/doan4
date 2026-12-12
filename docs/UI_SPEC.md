@@ -254,3 +254,11 @@ Chuẩn bị bản phân phối CLI (cho Relay Server) và Desktop (cho 2 Peer U
    - Chỉ sau khi đạt `SECURE_READY`, Máy gửi chọn tệp trên Dashboard và bấm **Bắt đầu gửi tệp**; Máy nhận xác nhận vị trí lưu không ghi đè; đối chiếu `Get-FileHash` / `sha256sum` hai đầu.
 5. **Lưu ý Giới hạn**:
    - Tính năng Resume tệp dở dang (M4) chưa được triển khai. Kiểm thử localhost không thay thế demo qua Internet/NAT công cộng thực tế.
+
+## Trò chuyện bảo mật
+
+Mục Trò chuyện nằm giữa Thiết bị & Mạng và Tiến trình truyền. Khi chưa kết nối, chưa xác minh hoặc peer không hỗ trợ, khóa ô nhập và nút Gửi. Chỉ bật khi có SECURE_READY, đúng UUID và generation, đồng thời Core báo chat khả dụng.
+
+Tin nhận nằm bên trái, tin gửi bên phải. Hiển thị giờ cục bộ, trạng thái gửi và tiến độ tệp nếu có. Enter gửi, Shift + Enter xuống dòng, khóa gửi trong quá trình IME composition. Dùng JTextArea thuần văn bản, giới hạn 16 KiB UTF-8. Tin mới giữ vị trí đọc khi đã cuộn lên và có nút xuống cuối. Số chưa đọc chỉ đếm cục bộ, xóa khi mở tab.
+
+Swing Timer 150 ms đọc snapshot bất biến, không đọc mạng. Hàng đợi, TLS và thời hạn chạy ngoài EDT. Đổi phiên xóa bản nháp, lịch sử và số chưa đọc. Khi tệp hoàn tất, bị từ chối hoặc bị hủy, phiên đóng theo quy tắc ban đầu. Muốn tiếp tục trò chuyện cần kết nối và xác minh lại.

@@ -208,3 +208,12 @@ Validation on Windows 11 / Temurin 21.0.13+9:
 - Total complete local RelayServerTest iterations: 16 (5 before, 10 after, 1 in clean build), below the 20-run cap. No rerun-until-green policy.
 
 This task fixes only test synchronization. PR #5's Desktop disconnect/shutdown cleanup must still pass independent reproduction, integration tests and exact-head CI before it can be considered for merge. No merge of PR #5 is authorized by these results.
+
+## Secure P2P Chat — 12/12/2026
+
+- Nhánh feat/secure-p2p-chat từ a7bd86d. Baseline Windows 11 với JDK 21 đạt 224, lỗi 0, bỏ qua 3. Không sửa submission, bản phát hành hay workflow.
+- Đã triển khai D015, CHAT_MESSAGE và CHAT_ACK, Core duplex, adapter cùng tab Trò chuyện. Không thêm dependency. Relay tiếp tục chuyển byte. Xem SPEC, CORE_API, SECURITY và DEMO.
+- Gradle Wrapper Java 21 với `clean spotlessCheck build :desktop:installDist :cli:installDist`. Windows 11 đạt 241/244, lỗi 0, bỏ qua 3 (1 GiB tùy chọn, symlink thiếu quyền và POSIX). Ubuntu 24.04.5 LTS trên VMware đạt 240/244, lỗi 0, bỏ qua 4 (1 GiB tùy chọn và ba test ACL dành cho Windows). Smoke Desktop và CLI thành công trên cả hai. Số liệu cục bộ độc lập với CI.
+- Harness Swing chạy trên hai hệ điều hành, trao đổi fingerprint riêng qua VMware Tools. Direct và Relay qua VMware NAT đều chat hai chiều khi truyền 128 MiB theo từng chiều, SHA-256 khớp. Đã thử sai pin, ngắt giữa chừng, kết nối lại, tiếng Việt, ACK, giao diện sáng/tối. Không công bố ảnh cá nhân hay khóa trong Git.
+- Bài thử mới ban đầu trượt trên loopback quá nhanh do cơ chế gộp tiến độ 100 ms. Mô phỏng khởi đầu chậm trong test, vẫn yêu cầu ACK giữa hai mốc 0 và tổng byte. Đã kiểm tra lại deadline khi gửi một chiều, giới hạn RAM, mất kết nối và gắn trạng thái theo phiên.
+- WireTap trong test không thấy marker chat và tệp ở đường truyền. Không có quyền tcpdump trên VM. Chưa nghiệm thu Internet công cộng, Windows 10, bàn phím IME vật lý hoặc thử tải dài hạn. Một tệp mỗi phiên, không Resume.
