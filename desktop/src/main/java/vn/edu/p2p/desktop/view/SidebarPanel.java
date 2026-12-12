@@ -25,6 +25,8 @@ public class SidebarPanel extends JPanel {
     public static final String TAB_DEVICES = "DEVICES";
     public static final String TAB_TRANSFERS = "TRANSFERS";
     public static final String TAB_SECURITY = "SECURITY";
+    public static final String TAB_CHAT = "CHAT";
+    private final JButton chat;
     public static final String TAB_SETTINGS = "SETTINGS";
 
     private final List<JButton> navButtons = new ArrayList<>();
@@ -60,6 +62,18 @@ public class SidebarPanel extends JPanel {
 
         JButton btnDash = createNavButton(" Tổng quan", TAB_DASHBOARD);
         JButton btnDev = createNavButton(" Thiết bị & Mạng", TAB_DEVICES);
+        chat = createNavButton("Trò chuyện", TAB_CHAT);
+        chat.setIcon(new javax.swing.Icon() {
+            public int getIconWidth() { return 18; }
+            public int getIconHeight() { return 16; }
+            public void paintIcon(Component c, java.awt.Graphics g, int x, int y) {
+                g.setColor(c.getForeground());
+                g.drawRoundRect(x, y, 15, 11, 5, 5);
+                g.drawLine(x + 3, y + 11, x + 3, y + 14);
+                g.drawLine(x + 3, y + 14, x + 7, y + 11);
+                g.drawLine(x + 4, y + 5, x + 11, y + 5);
+            }
+        });
         JButton btnTrans = createNavButton(" Tiến trình truyền", TAB_TRANSFERS);
         JButton btnSec = createNavButton(" Bảo mật vân tay", TAB_SECURITY);
         JButton btnSet = createNavButton(" Cài đặt", TAB_SETTINGS);
@@ -67,6 +81,8 @@ public class SidebarPanel extends JPanel {
         navContainer.add(btnDash);
         navContainer.add(Box.createRigidArea(new Dimension(0, 6)));
         navContainer.add(btnDev);
+        navContainer.add(Box.createRigidArea(new Dimension(0, 6)));
+        navContainer.add(chat);
         navContainer.add(Box.createRigidArea(new Dimension(0, 6)));
         navContainer.add(btnTrans);
         navContainer.add(Box.createRigidArea(new Dimension(0, 6)));
@@ -117,6 +133,10 @@ public class SidebarPanel extends JPanel {
 
         navButtons.add(btn);
         return btn;
+    }
+
+    public void unread(long count) {
+        chat.setText(count == 0 ? "Trò chuyện" : "Trò chuyện   ● " + (count > 99 ? "99+" : count));
     }
 
     public void setSelectedTab(String tabKey) {

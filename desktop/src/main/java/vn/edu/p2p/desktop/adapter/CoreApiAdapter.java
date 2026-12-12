@@ -14,6 +14,15 @@ import vn.edu.p2p.desktop.model.TransferViewModel;
  * 2. Cung cấp expected remote fingerprint qua kênh độc lập để bắt tay Mutual TLS 1.3.
  */
 public interface CoreApiAdapter {
+    default vn.edu.p2p.core.ChatSnapshot chatSnapshot(SessionViewModel session) {
+        return vn.edu.p2p.core.ChatSnapshot.UNAVAILABLE;
+    }
+
+    /** Enqueue only. Never waits for a socket or an ACK. */
+    default boolean sendChat(SessionViewModel session, String text) {
+        return false;
+    }
+
 
     /**
      * Bắt đầu kết nối TCP trực tiếp qua LAN IP và Port.
