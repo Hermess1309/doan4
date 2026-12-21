@@ -33,6 +33,8 @@ Xem [hướng dẫn demo](docs/DEMO.md), [giao thức](docs/SPEC.md), [API](docs
 
 ## Tài liệu nộp đồ án
 
+Báo cáo cập nhật gồm thiết kế Secure P2P Chat, sơ đồ triển khai trên VMware và kết quả thử truyền tệp đồng thời với nhắn tin.
+
 | Tài liệu | Định dạng | Đường dẫn |
 | --- | --- | --- |
 | **Báo cáo Đồ án Cơ sở 4** | DOCX | [Xem trên GitHub](submission/Bao_cao_Do_an_Co_so_4_P2P_File_Transfer.docx) · [Tải báo cáo](https://raw.githubusercontent.com/Hermess1309/doan4/main/submission/Bao_cao_Do_an_Co_so_4_P2P_File_Transfer.docx) |
@@ -45,11 +47,13 @@ Xem [hướng dẫn demo](docs/DEMO.md), [giao thức](docs/SPEC.md), [API](docs
 
 ## Giới thiệu đề tài
 
-**P2P File Transfer** là ứng dụng desktop đa nền tảng (Java 21, Java Swing + FlatLaf) hỗ trợ truyền tải tệp tin trực tiếp giữa **Windows** và **Ubuntu Linux** qua kết nối **Direct LAN** hoặc **Relay Server**. Hệ thống sử dụng **Mutual TLS 1.3** để bảo mật đầu cuối đường truyền, **SHA-256 Fingerprint Pinning** đối chiếu qua kênh độc lập để xác minh danh tính hai thiết bị, và kiểm tra mã băm **SHA-256** để đảm bảo toàn vẹn tệp tin tại đích.
+**P2P File Transfer** là ứng dụng desktop đa nền tảng (Java 21, Java Swing + FlatLaf) hỗ trợ truyền tệp và trò chuyện bảo mật giữa **Windows** và **Ubuntu Linux** qua kết nối **Direct LAN** hoặc **Relay Server**. Hệ thống sử dụng **Mutual TLS 1.3** để bảo mật đầu cuối đường truyền, **SHA-256 Fingerprint Pinning** đối chiếu qua kênh độc lập để xác minh danh tính hai thiết bị, và kiểm tra mã băm **SHA-256** để đảm bảo toàn vẹn tệp tin tại đích.
 
 ---
 
 ## Chức năng chính
+
+- **Trò chuyện bảo mật:** Gửi văn bản hai chiều trên cùng phiên TLS 1.3 khi truyền tệp. Mã ghép nối Relay chỉ giúp tìm phiên. Hai bên vẫn phải đối chiếu vân tay chứng chỉ.
 
 - **Kết nối Direct LAN:** Thiết lập kết nối TCP trực tiếp giữa hai thiết bị trong cùng mạng nội bộ theo địa chỉ IP và cổng.
 - **Kết nối Relay Server (P2R1):** Ghép nối hai peer qua kết nối outbound tới Relay Server khi không thể kết nối trực tiếp.
@@ -63,7 +67,7 @@ Xem [hướng dẫn demo](docs/DEMO.md), [giao thức](docs/SPEC.md), [API](docs
 - **Chống ghi đè (No-Overwrite):** Công bố tệp đích không ghi đè tệp đã tồn tại và tự dọn dẹp tệp tạm nếu xảy ra lỗi hoặc hủy giữa chừng.
 - **Hủy kết nối & thu hồi tài nguyên:** Hủy phiên chờ, hủy truyền đang chạy, ngắt kết nối an toàn theo cơ chế kiểm soát thế hệ phiên (`generation`) tránh callback cũ.
 - **Xử lý lỗi và kết nối lại:** Phân tách rõ trạng thái lỗi xác thực, lỗi mạng, từ chối tệp và cho phép thiết lập phiên mới sạch sẽ.
-- **Hỗ trợ đa nền tảng:** Chạy và kiểm thử đầy đủ trên Windows 11 và Ubuntu 24.04.5 LTS; bảo vệ kho danh tính PKCS#12 theo cơ chế fail-closed (POSIX `0700`/`0600` trên Linux và kiểm tra ACL trên Windows).
+- **Hỗ trợ đa nền tảng:** Đã kiểm thử trên Windows 11 và Ubuntu 24.04.5 LTS; bảo vệ kho danh tính PKCS#12 theo cơ chế fail-closed (POSIX `0700`/`0600` trên Linux và kiểm tra ACL trên Windows).
 
 ---
 
@@ -104,9 +108,9 @@ Trong cả hai chế độ, phiên **Mutual TLS 1.3** được thiết lập tr�
 
 | Module | Trách nhiệm | Phụ thuộc nội bộ |
 | --- | --- | --- |
-| `protocol` | Định nghĩa khung bản tin (frame), thông điệp truyền tệp, giao thức định tuyến `P2R1`, encoder/decoder có giới hạn kích thước | Không |
+| `protocol` | Định nghĩa khung bản tin (frame), thông điệp truyền tệp, tin nhắn và ACK, giao thức định tuyến `P2R1`, encoder/decoder có giới hạn kích thước | Không |
 | `crypto` | Quản lý danh tính PKCS#12, kiểm tra chính sách chứng chỉ X.509, JSSE Mutual TLS 1.3 và SHA-256 fingerprint pinning | Không |
-| `core` | Điều phối phiên kết nối (`PeerNode`, `PeerListener`, `TransferSession`), truyền tệp streaming, kiểm tra SHA-256 và công bố chống ghi đè | `protocol`, `crypto` |
+| `core` | Điều phối phiên kết nối (`PeerNode`, `PeerListener`, `TransferSession`), điều phối tin nhắn và truyền tệp theo luồng, kiểm tra SHA-256 và công bố chống ghi đè | `protocol`, `crypto` |
 | `relay` | Máy chủ chuyển tiếp (`RelayServer`), máy khách định tuyến (`RelayClient`), quản lý mã ghép nối có TTL, quota và rate-limit | `protocol` |
 | `cli` | Giao diện dòng lệnh (`fingerprint`, `send`, `receive`, `relay-server`, `relay-send`, `relay-receive`) phục vụ kiểm thử và vận hành Relay | `core`, `relay` |
 | `desktop` | Ứng dụng đồ họa Java Swing + FlatLaf tích hợp `core` và `relay` qua `RealCoreApiAdapter` (tách biệt hoàn toàn khỏi EDT) | `core`, `relay` |
@@ -117,7 +121,7 @@ Các phụ thuộc giữa module nội bộ là một chiều; `core` không imp
 
 ## Hình ảnh ứng dụng
 
-> Các ảnh chụp dưới đây được ghi nhận trực tiếp từ bản ứng dụng Windows Desktop đóng gói bằng `jpackage` ở phiên bản hoàn thiện.
+> Các ảnh chụp dưới đây được ghi nhận trực tiếp từ bản ứng dụng Windows Desktop đóng gói bằng `jpackage` trong đợt thử truyền tệp.
 
 | Màn hình Tổng quan | Quản lý Thiết bị & Kết nối (Direct LAN / Relay) |
 | :---: | :---: |
@@ -209,24 +213,25 @@ Khởi chạy ứng dụng sau khi đóng gói `installDist`:
 4. Vào mục **Bảo mật vân tay**, dùng nút **Sao chép mã vân tay** và đối chiếu chuỗi SHA-256 qua kênh độc lập (trao đổi trực tiếp, gọi thoại...), sau đó nhập vân tay đối tác để bắt tay **Mutual TLS 1.3** tới trạng thái `SECURE_READY`.
 5. Tại mục **Tổng quan**, bên gửi chọn tệp tin cục bộ và nhấn **Bắt đầu gửi tệp tin**.
 6. Bên nhận kiểm tra tên tệp, dung lượng, mã SHA-256 trong hộp thoại đề nghị, chọn chấp nhận và vị trí lưu mới (hoặc từ chối).
-7. Theo dõi tiến độ truyền tải trực tiếp ở mục **Tiến trình truyền**.
+7. Theo dõi ở **Tiến trình truyền**. Trong lúc truyền, mở **Trò chuyện** để gửi tin nhắn. Khi phiên kết thúc, lịch sử hội thoại được xóa.
 8. Khi hoàn tất, hệ thống xác nhận khớp mã **SHA-256** trên đĩa và công bố tệp đích không ghi đè.
 
 ---
 
 ## Kết quả kiểm thử
 
-Tổng hợp theo hồ sơ nghiệm thu bản phát hành gần nhất (`RELEASE_ACCEPTANCE.md` / `RELEASE_MANIFEST.md` trên `main`):
+Kết quả dưới đây ghi nhận bản tích hợp Secure P2P Chat (mã nguồn `1e10ef4`, PR #12). Xem chương 3 của [báo cáo](submission/Bao_cao_Do_an_Co_so_4_P2P_File_Transfer.docx) để đối chiếu từng phép thử.
+
+Windows 11 và Ubuntu 24.04.5 LTS chạy trên cùng một máy vật lý qua VMware NAT (VMnet8). Trong đợt thử chat, Relay CLI chạy trên Ubuntu trong JVM thứ ba. Nhóm chưa triển khai VPS hoặc thử giữa hai mạng Internet độc lập.
 
 | Hạng mục kiểm thử | Môi trường / Phạm vi | Kết quả |
 | --- | --- | --- |
-| **Automated Unit & Integration Tests (Windows)** | Windows 11 Local (`clean spotlessCheck build`, 6 module) | **224 PASS / 0 FAIL / 3 SKIP** *(tổng 227 ca)* |
-| **Automated Unit & Integration Tests (Ubuntu)** | Ubuntu 24.04.5 LTS VM (`clean spotlessCheck build`, 6 module) | **217 PASS / 0 FAIL / 10 SKIP** *(tổng 227 ca)* |
-| **Concurrency & Cancellation Regression** | `RelayCancellationRegressionTest` (Windows & Ubuntu) | **23/23 PASS** |
-| **GitHub Actions CI** | `windows-latest` & `ubuntu-latest` (JDK 21) | **PASS** |
-| **Direct LAN Windows ↔ Ubuntu** | Hai cửa sổ Swing GUI qua VMware NAT (`VMnet8`), hai chiều | **PASS** *(TLS 1.3 + SHA-256 khớp)* |
-| **Relay Windows ↔ Ubuntu** | Hai cửa sổ Swing GUI qua Relay trên VMware NAT, hai chiều | **PASS** *(TLS 1.3 + SHA-256 khớp, cancel/reconnect 2 ms)* |
-| **Bảo mật & Toàn vẹn** | Sai fingerprint, Reject, No-Overwrite, ngắt kết nối đột ngột | **PASS** |
+| **Automated Unit & Integration Tests (Windows)** | Windows 11 Local (`clean spotlessCheck build`, 6 module) | **243 PASS / 0 FAIL / 3 SKIP** *(tổng 246 ca)* |
+| **Automated Unit & Integration Tests (Ubuntu)** | Ubuntu 24.04.5 LTS VM (`clean spotlessCheck build`, 6 module) | **242 PASS / 0 FAIL / 4 SKIP** *(tổng 246 ca)* |
+| Direct LAN | Windows → Ubuntu và Ubuntu → Windows, mỗi lượt 128 MiB | **PASS** · SHA-256 hai đầu khớp |
+| Relay nội bộ | Hai chiều qua Relay trên Ubuntu, mỗi lượt 128 MiB | **PASS** · SHA-256 hai đầu khớp |
+| Chat trong lúc truyền tệp | Cả hai ứng dụng nhận ACK trước khi truyền xong ở cả 4 lượt Direct và Relay | **PASS** |
+| Xác thực và ngắt kết nối | Sai vân tay khóa gửi. Ngắt giữa chừng không công bố tệp dở | **PASS** |
 | **Public Internet Relay (VPS công cộng)** | Hai mạng Internet độc lập qua VPS có IPv4 công cộng | **NOT TESTED** *(chưa có hạ tầng VPS công cộng)* |
 
 > Các ca `SKIP` trên từng hệ điều hành là các ca kiểm thử đặc thù nền tảng (ví dụ kiểm tra quyền POSIX chỉ chạy trên Linux, kiểm tra symlink/ACL đặc thù Windows, và ca streaming 1 GiB tùy chọn) nên không tính vào số ca `PASS`.
