@@ -157,6 +157,7 @@ class RealCoreApiAdapterTest {
         Files.writeString(sourcePath, content, StandardCharsets.UTF_8);
         String expectedSha256 = calculateSha256(sourcePath);
 
+
         Path destPath = testWorkspace.resolve("tai-lieu-nhan-duoc.txt");
         assertFalse(Files.exists(destPath), "Tệp đích ban đầu không được tồn tại");
 
@@ -165,12 +166,12 @@ class RealCoreApiAdapterTest {
         List<TransferViewModel> aliceProgressList = new ArrayList<>();
         List<TransferViewModel> bobProgressList = new ArrayList<>();
 
+        var decision = new CompletableFuture<java.util.function.Consumer<File>>();
         adapterBob.setIncomingOfferHandler((offer, decisionCallback) -> {
             assertEquals("tai-lieu.txt", offer.fileName());
             assertEquals(sourcePath.toFile().length(), offer.size());
             assertEquals(expectedSha256, offer.sha256());
-            // Đồng ý nhận và lưu vào destPath
-            decisionCallback.accept(destPath.toFile());
+            decision.complete(decisionCallback);
         });
 
         adapterAlice.registerListeners(null, tvm -> {
@@ -188,7 +189,15 @@ class RealCoreApiAdapterTest {
         });
 
         // 5. Alice bắt đầu gửi tệp
+        assertTrue(adapterAlice.canOfferFile(aliceSecure));
+        assertTrue(adapterBob.canOfferFile(bobSecure));
         CompletableFuture<String> sendFuture = adapterAlice.offerFile(aliceSecure.sessionId(), sourcePath.toFile());
+        var acceptFile = decision.get(10, TimeUnit.SECONDS);
+        assertFalse(adapterAlice.canOfferFile(aliceSecure));
+        ExecutionException duplicate = assertThrows(ExecutionException.class,
+                () -> adapterAlice.offerFile(aliceSecure.sessionId(), sourcePath.toFile()).get(3, TimeUnit.SECONDS));
+        assertTrue(duplicate.getCause() instanceof IllegalStateException);
+        acceptFile.accept(destPath.toFile());
         String transferId = sendFuture.get(15, TimeUnit.SECONDS);
         assertNotNull(transferId);
 
@@ -197,6 +206,15 @@ class RealCoreApiAdapterTest {
         assertTrue(Files.exists(destPath), "Tệp đích phải được tạo thành công trên đĩa");
         assertEquals(Files.size(sourcePath), Files.size(destPath), "Kích thước tệp gửi và nhận phải khớp nhau");
         assertEquals(expectedSha256, calculateSha256(destPath), "Băm SHA-256 tệp nhận phải khớp tuyệt đối với tệp gốc");
+
+        Path reverseSource = testWorkspace.resolve("tra-loi.txt");
+        Path reverseTarget = testWorkspace.resolve("da-nhan-tra-loi.txt");
+        Files.writeString(reverseSource, "Lượt thứ hai dùng lại phiên TLS");
+        adapterAlice.setIncomingOfferHandler((offer, answer) -> answer.accept(reverseTarget.toFile()));
+        adapterBob.offerFile(bobSecure.sessionId(), reverseSource.toFile()).get(15, TimeUnit.SECONDS);
+        assertEquals(calculateSha256(reverseSource), calculateSha256(reverseTarget));
+        assertTrue(adapterAlice.chatSnapshot(aliceSecure).available());
+        assertTrue(adapterBob.chatSnapshot(bobSecure).available());
     }
 
     @Test

@@ -37,6 +37,59 @@ public final class FilePayloads {
         }
     }
 
+    public record ResumeRequest(UUID id, long offset, String prefixHash) {
+        public ResumeRequest {
+            validateResumeOffset(id, offset);
+            prefixHash = canonicalHash(prefixHash);
+        }
+    }
+
+    public record ResumeResponse(UUID id, long offset) {
+        public ResumeResponse {
+            validateResumeOffset(id, offset);
+        }
+    }
+
+    private static void validateResumeOffset(UUID id, long offset) {
+        Objects.requireNonNull(id, "id");
+        if (offset <= 0 || offset > MAX_FILE_BYTES) {
+            throw new IllegalArgumentException("Resume offset outside permitted range");
+        }
+    }
+
+    public static Message resumeRequest(ResumeRequest value) {
+        return new Message(MessageType.RESUME_REQUEST,
+                putId(ByteBuffer.allocate(56), value.id()).putLong(value.offset())
+                        .put(HexFormat.of().parseHex(value.prefixHash())).array());
+    }
+
+    public static ResumeRequest parseResumeRequest(Message message) throws ProtocolException {
+        ByteBuffer buffer = payload(message, MessageType.RESUME_REQUEST, 56, 56);
+        UUID id = getId(buffer);
+        long offset = buffer.getLong();
+        byte[] prefix = new byte[32];
+        buffer.get(prefix);
+        try {
+            return new ResumeRequest(id, offset, HexFormat.of().formatHex(prefix));
+        } catch (IllegalArgumentException invalid) {
+            throw new ProtocolException("Invalid resume request");
+        }
+    }
+
+    public static Message resumeResponse(ResumeResponse value) {
+        return new Message(MessageType.RESUME_RESPONSE,
+                putId(ByteBuffer.allocate(24), value.id()).putLong(value.offset()).array());
+    }
+
+    public static ResumeResponse parseResumeResponse(Message message) throws ProtocolException {
+        ByteBuffer buffer = payload(message, MessageType.RESUME_RESPONSE, 24, 24);
+        try {
+            return new ResumeResponse(getId(buffer), buffer.getLong());
+        } catch (IllegalArgumentException invalid) {
+            throw new ProtocolException("Invalid resume response");
+        }
+    }
+
     public record Chunk(UUID id, long offset, byte[] data) {
         public Chunk {
             Objects.requireNonNull(id, "id");
@@ -67,16 +120,32 @@ public final class FilePayloads {
     }
 
     public static Message offer(Offer value) {
+        return encodeOffer(value, MessageType.OFFER);
+    }
+
+    public static Message resumeOffer(Offer value) {
+        return encodeOffer(value, MessageType.RESUME_OFFER);
+    }
+
+    private static Message encodeOffer(Offer value, MessageType type) {
         byte[] name = value.name().getBytes(StandardCharsets.UTF_8);
         ByteBuffer buffer = ByteBuffer.allocate(58 + name.length);
         putId(buffer, value.id());
         buffer.putLong(value.size()).put(HexFormat.of().parseHex(value.sha256()));
         buffer.putShort((short) name.length).put(name);
-        return new Message(MessageType.OFFER, buffer.array());
+        return new Message(type, buffer.array());
     }
 
     public static Offer parseOffer(Message message) throws ProtocolException {
-        ByteBuffer buffer = payload(message, MessageType.OFFER, 59, 313);
+        return decodeOffer(message, MessageType.OFFER);
+    }
+
+    public static Offer parseResumeOffer(Message message) throws ProtocolException {
+        return decodeOffer(message, MessageType.RESUME_OFFER);
+    }
+
+    private static Offer decodeOffer(Message message, MessageType type) throws ProtocolException {
+        ByteBuffer buffer = payload(message, type, 59, 313);
         UUID id = getId(buffer);
         long size = buffer.getLong();
         byte[] hash = new byte[32];

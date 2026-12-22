@@ -564,6 +564,33 @@ class RelayDesktopIntegrationTest {
     }
 
     @Test
+    void fileCompletionAppearsOnceInTheMatchingConversation() throws Exception {
+        var session = pairAndVerifyOverRelay();
+        SwingUtilities.invokeAndWait(() -> {
+            var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});
+            panel.session(session.sender());
+            var button = named(panel, "chatSendFile");
+            assertTrue(button.isEnabled());
+            var history = (javax.swing.JScrollPane) named(panel, "chatHistory");
+            var rows = (javax.swing.JPanel) history.getViewport().getView();
+            var completed = new TransferViewModel(
+                    "completed-1", "tai-lieu.pdf", 128, 128, 0,
+                    TransferViewModel.TransferDirection.UPLOAD,
+                    TransferState.COMPLETED, "", session.sender().sessionId(), session.sender().sessionGeneration());
+            panel.transfer(completed);
+            panel.transfer(completed);
+            assertEquals(1, rows.getComponentCount());
+            var notice = (javax.swing.JLabel) named(panel, "chatFileNotice");
+            assertTrue(notice.getText().contains("Đã gửi tai-lieu.pdf"));
+            panel.session(SessionViewModel.createDisconnected());
+            panel.transfer(completed);
+            assertFalse(button.isEnabled());
+            assertEquals(0, rows.getComponentCount());
+            panel.shutdown();
+        });
+    }
+
+    @Test
     void legacySessionReplacesUnverifiedPromptEvenWithoutChatSnapshot() throws Exception {
         SwingUtilities.invokeAndWait(() -> {
             var panel = new vn.edu.p2p.desktop.view.screens.ChatPanel(() -> senderAdapter, n -> {}, () -> {});

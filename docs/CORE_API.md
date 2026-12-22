@@ -70,3 +70,9 @@ PENDING là đã xếp hàng. SENT chỉ xuất hiện sau flush. DELIVERED cầ
 SessionDispatcher sở hữu luồng đọc TLS duy nhất, phân các frame chat, ACK và tệp. Worker tệp chờ tối đa 8 frame trong inbox. Worker chat dùng FIFO 64 frame gồm cả ACK, tối đa 32 tin cục bộ chưa xác nhận. Khóa công bằng bao quanh một lần ghi frame và flush, không bao quanh thao tác đọc, băm hoặc toàn bộ tệp. Nếu EOF theo sát COMPLETE hoặc REJECT, worker vẫn lấy được phản hồi đã đệm.
 
 Lịch sử giữ tối đa 500 tin và 1 MiB nội dung UTF-8, ưu tiên giữ tin đang chờ. Tối đa 65.536 UUID tin mỗi phiên, tính cả tin đã bị loại khỏi lịch sử. Giới hạn bộ nhớ này không bao gồm chi phí đối tượng JVM. Không có hàng đợi riêng cho từng callback Swing.
+
+## Tiếp tục truyền tệp
+
+Adapter giữ một ResumeStore cho vòng đời ứng dụng và đóng nó khi thoát. Cả hai đầu dùng TransferSession.verifyWithResume để đàm phán p2p-chat/3 sau khi người dùng đối chiếu vân tay. Các API cũ vẫn dùng được với phiên không hỗ trợ Resume.
+
+Bên gửi gọi send với ResumeStore để có thể nối lại sau khi mất phiên. Khi kết nối lại cùng peer, interruptedUploadSource cho biết tệp có thể thử nối lại. resume chạy trên worker và có thể bị từ chối nếu bên nhận không còn phần tệp tương ứng. Khi receiveOffer trả về resumeRequested, adapter dùng resumeDestination để tìm đúng đích người dùng đã chấp thuận và gọi accept với cùng ResumeStore. Nếu không khớp, từ chối offer. Xem SPEC.md về kiểm tra offset và SHA-256.

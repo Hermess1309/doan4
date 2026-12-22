@@ -217,3 +217,10 @@ This task fixes only test synchronization. PR #5's Desktop disconnect/shutdown c
 - Harness Swing chạy trên hai hệ điều hành, trao đổi fingerprint riêng qua VMware Tools. Direct và Relay qua VMware NAT đều chat hai chiều khi truyền 128 MiB theo từng chiều, SHA-256 khớp. Đã thử sai pin, ngắt giữa chừng, kết nối lại, tiếng Việt, ACK, giao diện sáng/tối. Không công bố ảnh cá nhân hay khóa trong Git.
 - Bài thử mới ban đầu trượt trên loopback quá nhanh do cơ chế gộp tiến độ 100 ms. Mô phỏng khởi đầu chậm trong test, vẫn yêu cầu ACK giữa hai mốc 0 và tổng byte. Đã kiểm tra lại deadline khi gửi một chiều, giới hạn RAM, mất kết nối và gắn trạng thái theo phiên. Bổ sung regression cho cuộn lịch sử khi có tin mới và thông báo đối tác chỉ hỗ trợ truyền tệp.
 - WireTap trong test không thấy marker chat và tệp ở đường truyền. Không có quyền tcpdump trên VM. Chưa nghiệm thu Internet công cộng, Windows 10, bàn phím IME vật lý hoặc thử tải dài hạn. Một tệp mỗi phiên, không Resume.
+
+## Tiếp tục truyền tệp trên Desktop qua kết nối mới
+
+- Hỗ trợ trên hai đầu đàm phán p2p-chat/3. Mỗi bên giữ tối đa một lượt gửi dở và một lượt nhận dở trong phiên chạy ứng dụng. Kết nối mới vẫn xác minh lại vân tay chứng chỉ. Core kiểm tra SHA-256 của phần đã nhận và toàn bộ tệp trước khi công bố tệp đích.
+- Gradle Wrapper Java 21 với spotlessCheck build :desktop:installDist đạt trên Windows (250 PASS, 0 FAIL, 3 SKIP) và Ubuntu trên VMware (249 PASS, 0 FAIL, 4 SKIP). Đây là kết quả cục bộ.
+- Hai cửa sổ Desktop chạy trên Windows và Ubuntu VMware qua VMware NAT. Mỗi chiều dùng một tệp thử 192 MiB, hủy ở phía nhận, kết nối lại, xác minh vân tay và bấm Tiếp tục ở phía gửi. Windows → Ubuntu nối lại từ 3735552 byte, Ubuntu → Windows nối lại từ 3866624 byte. Từng cặp SHA-256 nguồn và đích khớp. Đích chưa xuất hiện sau khi hủy và bên nhận chỉ chọn đích một lần.
+- Core kiểm thử checkpoint của peer/lượt truyền khác không khớp và từ chối phần tệp tạm có nội dung không khớp. Chưa nghiệm thu Resume qua Internet Relay hoặc sau khi khởi động lại ứng dụng.
