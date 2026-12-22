@@ -44,6 +44,28 @@ final class FileIO {
         return HexFormat.of().withUpperCase().formatHex(digest.digest());
     }
 
+    static MessageDigest prefixDigest(FileChannel channel, long length) throws IOException {
+        channel.position(0);
+        var result = digest();
+        var buffer = ByteBuffer.allocate(FilePayloads.CHUNK_BYTES);
+        long remaining = length;
+        while (remaining > 0) {
+            buffer.clear();
+            buffer.limit((int) Math.min(buffer.capacity(), remaining));
+            int read = channel.read(buffer);
+            if (read < 0) {
+                throw new IOException("File ended before the resume offset");
+            }
+            result.update(buffer.array(), 0, read);
+            remaining -= read;
+        }
+        return result;
+    }
+
+    static String prefixHash(FileChannel channel, long length) throws IOException {
+        return HexFormat.of().formatHex(prefixDigest(channel, length).digest());
+    }
+
     static boolean sameHash(String first, String second) {
         return MessageDigest.isEqual(HexFormat.of().parseHex(first), HexFormat.of().parseHex(second));
     }

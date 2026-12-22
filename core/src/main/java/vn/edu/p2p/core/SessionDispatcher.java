@@ -19,6 +19,7 @@ import java.util.concurrent.locks.ReentrantLock;
 import vn.edu.p2p.core.ChatSnapshot.Entry;
 import vn.edu.p2p.core.ChatSnapshot.Status;
 import vn.edu.p2p.protocol.ChatPayloads;
+import vn.edu.p2p.protocol.FilePayloads;
 import vn.edu.p2p.protocol.FrameCodec;
 import vn.edu.p2p.protocol.Message;
 import vn.edu.p2p.protocol.MessageType;
@@ -29,6 +30,13 @@ final class SessionDispatcher {
     private static final long WRITE_LIMIT = TimeUnit.SECONDS.toNanos(30);
     private final ReentrantLock wire = new ReentrantLock(true);
     private final ArrayBlockingQueue<Message> files = new ArrayBlockingQueue<>(8);
+    private final boolean reusableTransfers;
+    private final boolean resumeTransfers;
+    record IncomingOffer(FilePayloads.Offer offer, boolean resumeRequested) {}
+
+    private final ArrayBlockingQueue<IncomingOffer> offers = new ArrayBlockingQueue<>(1);
+    private UUID activeFile;
+    private boolean receivingFile;
     private final ArrayBlockingQueue<Message> outgoing = new ArrayBlockingQueue<>(64);
     private final Map<UUID, Entry> history = new LinkedHashMap<>();
     private final Set<UUID> seen = new HashSet<>();
@@ -50,6 +58,17 @@ final class SessionDispatcher {
     private ChatSnapshot cached;
 
     SessionDispatcher(InputStream input, OutputStream output, Runnable abort, int idleMillis) {
+        this(input, output, abort, idleMillis, false);
+    }
+
+    SessionDispatcher(InputStream input, OutputStream output, Runnable abort, int idleMillis, boolean reusableTransfers) {
+        this(input, output, abort, idleMillis, reusableTransfers, false);
+    }
+
+    SessionDispatcher(InputStream input, OutputStream output, Runnable abort, int idleMillis,
+            boolean reusableTransfers, boolean resumeTransfers) {
+        this.reusableTransfers = reusableTransfers;
+        this.resumeTransfers = resumeTransfers;
         this.idleNanos = TimeUnit.MILLISECONDS.toNanos(idleMillis);
         this.input = input;
         this.output = output;
@@ -136,13 +155,25 @@ final class SessionDispatcher {
                 switch (frame.type()) {
                     case CHAT_MESSAGE -> incoming(ChatPayloads.parse(frame));
                     case CHAT_ACK -> acknowledge(ChatPayloads.parseAck(frame));
-                    case OFFER, ACCEPT, REJECT, CHUNK, COMPLETE -> {
-                        long since = System.nanoTime();
-                        while (terminal == null && !files.offer(frame, 100, TimeUnit.MILLISECONDS)) {
-                            if (System.nanoTime() - since >= TimeUnit.SECONDS.toNanos(10)) {
-                                throw new IOException("File inbox stalled");
-                            }
+                    case OFFER -> {
+                        if (reusableTransfers) {
+                            handleOffer(FilePayloads.parseOffer(frame), false);
+                        } else {
+                            queueFile(frame);
                         }
+                    }
+                    case RESUME_OFFER -> {
+                        if (!resumeTransfers) {
+                            throw new ProtocolException("Resume was not negotiated");
+                        }
+                        handleOffer(FilePayloads.parseResumeOffer(frame), true);
+                    }
+                    case ACCEPT, REJECT, CHUNK, COMPLETE -> queueFile(frame);
+                    case RESUME_REQUEST, RESUME_RESPONSE -> {
+                        if (!resumeTransfers) {
+                            throw new ProtocolException("Resume was not negotiated");
+                        }
+                        queueFile(frame);
                     }
                     default -> throw new ProtocolException("Unexpected frame on chat session");
                 }
@@ -151,6 +182,85 @@ final class SessionDispatcher {
             Thread.currentThread().interrupt();
         } catch (IOException failed) {
             fail(failed);
+        }
+    }
+
+    synchronized boolean canStartFile() {
+        return terminal == null && activeFile == null;
+    }
+
+    synchronized void startOutgoingFile(UUID id) throws IOException {
+        if (!canStartFile()) {
+            throw new IOException("Phiên đang bận hoặc đã đóng.");
+        }
+        activeFile = id;
+        receivingFile = false;
+    }
+
+    private synchronized void handleOffer(FilePayloads.Offer offer, boolean resumeRequested) throws IOException {
+        if (terminal != null) {
+            return;
+        }
+        if (activeFile != null) {
+            if (offer.id().equals(activeFile)) {
+                throw new ProtocolException("Duplicate active file ID");
+            }
+            if (!outgoing.offer(FilePayloads.control(MessageType.REJECT, offer.id()))) {
+                throw new IOException("File response queue full");
+            }
+            return;
+        }
+        activeFile = offer.id();
+        receivingFile = true;
+        if (!offers.offer(new IncomingOffer(offer, resumeRequested))) {
+            throw new ProtocolException("File offer already pending");
+        }
+    }
+
+    IncomingOffer nextOffer() throws IOException {
+        try {
+            while (terminal == null) {
+                var offer = offers.poll(100, TimeUnit.MILLISECONDS);
+                if (offer != null && terminal == null) {
+                    return offer;
+                }
+            }
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new InterruptedIOException("Waiting for file offer was interrupted");
+        }
+        throw new IOException("File channel closed", terminal);
+    }
+
+    synchronized void releaseFile(UUID id) throws IOException {
+        if (!id.equals(activeFile) || !files.isEmpty()) {
+            throw new ProtocolException("Unexpected file data at end of transfer");
+        }
+        activeFile = null;
+    }
+
+    private void queueFile(Message frame) throws IOException, InterruptedException {
+        long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true) {
+            synchronized (this) {
+                if (terminal != null) {
+                    return;
+                }
+                if (reusableTransfers && (activeFile == null
+                        || (receivingFile && (frame.type() == MessageType.ACCEPT || frame.type() == MessageType.REJECT
+                                || frame.type() == MessageType.RESUME_REQUEST))
+                        || (!receivingFile && (frame.type() == MessageType.CHUNK
+                                || frame.type() == MessageType.RESUME_RESPONSE)))) {
+                    throw new ProtocolException("Unexpected file frame without a matching operation");
+                }
+                if (files.offer(frame)) {
+                    return;
+                }
+            }
+            if (System.nanoTime() >= until) {
+                throw new IOException("File inbox stalled");
+            }
+            Thread.sleep(10);
         }
     }
 
@@ -268,6 +378,7 @@ final class SessionDispatcher {
         cached = null;
         sending = null;
         outgoing.clear();
+        offers.clear();
         seen.clear();
         timer.interrupt();
         writer.interrupt();

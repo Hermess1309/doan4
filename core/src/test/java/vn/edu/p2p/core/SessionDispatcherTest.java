@@ -18,6 +18,45 @@ import vn.edu.p2p.protocol.FrameCodec;
 
 @Timeout(12)
 class SessionDispatcherTest {
+    @Test
+    void concurrentFileOffersAreRejectedWithoutClosingTheReusableConnection() throws Exception {
+        try (var leftIn = new PipedInputStream(8192);
+                var rightIn = new PipedInputStream(8192);
+                var leftOut = new PipedOutputStream(rightIn);
+                var rightOut = new PipedOutputStream(leftIn)) {
+            var left = new SessionDispatcher(leftIn, leftOut, () -> {}, 10000, true);
+            var right = new SessionDispatcher(rightIn, rightOut, () -> {}, 10000, true);
+            left.start();
+            right.start();
+            try {
+                var a = UUID.randomUUID();
+                var b = UUID.randomUUID();
+                String hash = "0".repeat(64);
+                left.startOutgoingFile(a);
+                right.startOutgoingFile(b);
+                left.write(vn.edu.p2p.protocol.FilePayloads.offer(
+                        new vn.edu.p2p.protocol.FilePayloads.Offer(a, "a.txt", 0, hash)));
+                right.write(vn.edu.p2p.protocol.FilePayloads.offer(
+                        new vn.edu.p2p.protocol.FilePayloads.Offer(b, "b.txt", 0, hash)));
+                var leftResponse = left.readFile(false);
+                var rightResponse = right.readFile(false);
+                assertEquals(vn.edu.p2p.protocol.MessageType.REJECT, leftResponse.type());
+                assertEquals(vn.edu.p2p.protocol.MessageType.REJECT, rightResponse.type());
+                assertEquals(a, vn.edu.p2p.protocol.FilePayloads.controlId(leftResponse));
+                assertEquals(b, vn.edu.p2p.protocol.FilePayloads.controlId(rightResponse));
+                left.releaseFile(a);
+                right.releaseFile(b);
+                assertTrue(left.canStartFile());
+                assertTrue(right.canStartFile());
+                assertTrue(left.snapshot().available());
+                assertTrue(right.snapshot().available());
+            } finally {
+                left.stop(new IOException("Test completed"));
+                right.stop(new IOException("Test completed"));
+            }
+        }
+    }
+
     private static void await(BooleanSupplier condition) throws Exception {
         long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(6);
         while (!condition.getAsBoolean() && System.nanoTime() < until) {

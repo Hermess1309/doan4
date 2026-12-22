@@ -1,6 +1,7 @@
 package vn.edu.p2p.desktop.adapter;
 
 import java.io.File;
+import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 import vn.edu.p2p.desktop.model.RelayTicketInfo;
@@ -77,6 +78,10 @@ public interface CoreApiAdapter {
      */
     CompletableFuture<String> offerFile(String sessionId, File file);
 
+    default boolean canOfferFile(SessionViewModel session) {
+        return session != null && session.isReadyToTransfer();
+    }
+
     /**
      * Chấp nhận tệp tin gửi đến và lưu vào thư mục đích.
      */
@@ -93,9 +98,13 @@ public interface CoreApiAdapter {
     CompletableFuture<Void> cancelTransfer(String transferId);
 
     /**
-     * Tiếp tục tác vụ truyền tệp tin bị gián đoạn (nếu backend M4 hỗ trợ an toàn).
+     * Tiếp tục lượt gửi dở với đúng đối tác đã xác minh trong phiên hiện tại.
      */
     CompletableFuture<Void> resumeTransfer(String transferId);
+
+    default Optional<String> resumableFileName(SessionViewModel session) {
+        return Optional.empty();
+    }
 
     /**
      * Đăng ký callback nhận cập nhật trạng thái phiên và tiến độ truyền file.

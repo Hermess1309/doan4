@@ -157,3 +157,17 @@ M6 được ưu tiên trước M4 theo yêu cầu người dùng. Giữ nguyên 
 TransferSession.verifyWithChat đề nghị ALPN `p2p-chat/1` bên trong TLS 1.3 mutual pinning. Chỉ khi xác minh thành công và chọn đúng ALPN mới cho phép sendChat và nhận chat. verify cũ hoặc thiếu ALPN giữ nguyên giao thức tệp. chatSnapshot trả trạng thái cục bộ bất biến, giới hạn 500 tin và 1 MiB nội dung UTF-8 trong RAM.
 
 Giữ frame v1 big-endian. CHAT_MESSAGE (16) gồm UUID v4 16 byte và 1–16384 byte UTF-8 hợp lệ, không trống. CHAT_ACK (17) chỉ gồm UUID tương ứng. Danh tính lấy từ TLS. ACK xác nhận ứng dụng đã nhận, không xác nhận đã đọc. Tin chờ gửi → đã ghi → đã nhận ACK hoặc thất bại. Không tự gửi lại. Chat được xen giữa các chunk qua Direct lẫn Relay mà không đổi SHA-256 hay luật xuất bản tệp.
+
+### Truyền tệp nhiều lượt trên phiên Desktop
+
+Hai bản Desktop hỗ trợ chế độ mới có thể thương lượng ALPN p2p-chat/2 khi xác thực TLS. Sau mỗi lượt hoàn tất hoặc bị từ chối, cả hai bên có thể gửi đề nghị tiếp theo trên cùng phiên. Chỉ một lượt truyền được xử lý tại một thời điểm. Đề nghị đến khi đang bận nhận phản hồi REJECT. Nếu cả hai gửi cùng lúc, có thể cả hai đều bị từ chối và thử lại sau. Nội dung tệp vẫn được truyền theo khối, kiểm tra SHA-256 và lưu không ghi đè. Lỗi I/O, mất kết nối hoặc hủy lượt truyền vẫn có thể kết thúc phiên. Thiếu p2p-chat/2 thì giữ hành vi một tệp mỗi phiên.
+
+Phiên Desktop đã xác minh và thương lượng chế độ truyền nhiều lượt tự đóng sau 300 giây không trao đổi dữ liệu. Thời gian bắt tay và giới hạn của Relay do cấu hình riêng quyết định.
+
+### M4 — Resume trong phiên chạy Desktop
+
+Desktop thương lượng p2p-chat/3 để cho phép Resume. Khi kết nối bị gián đoạn sau một hoặc nhiều khối đầy đủ, bên nhận giữ tối đa một tệp tạm .part và thông tin đối chiếu trong RAM. Bên gửi giữ thông tin một lượt gửi. Sau khi kết nối lại và xác minh cùng vân tay, bên gửi gửi lại OFFER với UUID, tên, kích thước và SHA-256 ban đầu. Bên nhận chỉ dùng tệp dở và đường dẫn đã được người dùng chấp thuận nếu toàn bộ thông tin khớp.
+
+RESUME_REQUEST gồm UUID, offset 64 bit lớn hơn 0 và SHA-256 của phần đã nhận. Bên gửi kiểm tra UUID, nội dung nguồn, offset và hash tiền tố, rồi gửi RESUME_RESPONSE gồm UUID và offset. Bên nhận xác nhận phản hồi trước khi ghi tiếp. Khi hoàn tất, kiểm tra SHA-256 toàn bộ và công bố tệp mà không ghi đè. Chế độ cũ vẫn tương thích. Checkpoint không được khôi phục sau khi đóng ứng dụng.
+
+p2p-chat/3 dùng RESUME_OFFER (mã 10) với payload giống OFFER để đánh dấu một lượt nối lại. Bên nhận trả REJECT nếu thiếu checkpoint khớp. Lượt tiếp tục không tự chạy từ byte 0 khi phần đã nhận bị mất hoặc không kiểm chứng được.

@@ -11,6 +11,13 @@ import java.awt.Insets;
 import java.awt.Rectangle;
 import java.awt.Toolkit;
 import java.awt.datatransfer.StringSelection;
+import java.net.Inet4Address;
+import java.net.NetworkInterface;
+import java.net.SocketException;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.function.BiConsumer;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
@@ -18,12 +25,15 @@ import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
 import javax.swing.JButton;
 import javax.swing.JLabel;
+import javax.swing.JList;
+import javax.swing.JOptionPane;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JScrollPane;
 import javax.swing.JTextField;
 import javax.swing.ScrollPaneConstants;
 import javax.swing.Scrollable;
+import javax.swing.SwingWorker;
 import vn.edu.p2p.desktop.model.RelayTicketInfo;
 import vn.edu.p2p.desktop.model.SessionViewModel;
 import vn.edu.p2p.desktop.model.SessionViewModel.SessionState;
@@ -66,6 +76,7 @@ public class DevicesPanel extends JPanel {
 
     private SessionViewModel currentSession = SessionViewModel.createDisconnected();
     private boolean networkEnabled = true;
+    private int localListenPort;
     private BiConsumer<String, Integer> onConnectLanRequested;
     private BiConsumer<String, Integer> onCreateRelayRequested;
     private RelayJoinHandler onJoinRelayRequested;
@@ -99,7 +110,13 @@ public class DevicesPanel extends JPanel {
         gbc.gridwidth = 3;
         gbc.weightx = 1.0;
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        formCard.add(rbLan, gbc);
+        JPanel lanHeader = new JPanel(new BorderLayout(8, 0));
+        lanHeader.add(rbLan, BorderLayout.WEST);
+        JButton localIpButton = new JButton("Xem IP máy này");
+        localIpButton.setToolTipText("Xem địa chỉ IPv4 và cổng LAN để nhập trên máy bên kia");
+        lanHeader.add(localIpButton, BorderLayout.EAST);
+        formCard.add(lanHeader, gbc);
+        localIpButton.addActionListener(e -> loadLocalAddresses(localIpButton));
 
         gbc.gridwidth = 1;
         gbc.gridx = 0;
@@ -111,7 +128,8 @@ public class DevicesPanel extends JPanel {
         gbc.gridx = 1;
         gbc.weightx = 1.0;
         gbc.fill = GridBagConstraints.HORIZONTAL;
-        txtHostIp = new JTextField("192.168.1.20", 15);
+        txtHostIp = new JTextField(15);
+        txtHostIp.putClientProperty("JTextField.placeholderText", "IP của máy bên kia");
         configurePrimaryInputField(txtHostIp);
         formCard.add(txtHostIp, gbc);
 
@@ -121,7 +139,8 @@ public class DevicesPanel extends JPanel {
         JPanel portPanel = createHorizontalRow();
         portPanel.add(new JLabel("Cổng:"));
         portPanel.add(Box.createRigidArea(new Dimension(6, 0)));
-        txtPort = new JTextField("52001", 6);
+        txtPort = new JTextField(6);
+        txtPort.setToolTipText("Cổng LAN của máy bên kia");
         configurePortField(txtPort);
         portPanel.add(txtPort);
         portPanel.add(Box.createRigidArea(new Dimension(6, 0)));
@@ -344,6 +363,100 @@ public class DevicesPanel extends JPanel {
                 });
     }
 
+    public void setLocalListenPort(int port) {
+        localListenPort = port;
+    }
+
+    private void loadLocalAddresses(JButton button) {
+        button.setEnabled(false);
+        new SwingWorker<List<LocalAddress>, Void>() {
+            @Override
+            protected List<LocalAddress> doInBackground() throws SocketException {
+                return findLocalAddresses();
+            }
+
+            @Override
+            protected void done() {
+                button.setEnabled(true);
+                if (!isShowing()) {
+                    return;
+                }
+                try {
+                    showLocalAddresses(get());
+                } catch (InterruptedException exception) {
+                    Thread.currentThread().interrupt();
+                    showLocalAddressError();
+                } catch (ExecutionException exception) {
+                    showLocalAddressError();
+                }
+            }
+        }.execute();
+    }
+
+    private static List<LocalAddress> findLocalAddresses() throws SocketException {
+        var addresses = new ArrayList<LocalAddress>();
+        for (NetworkInterface adapter : NetworkInterface.networkInterfaces().toList()) {
+            if (!adapter.isUp() || adapter.isLoopback()) {
+                continue;
+            }
+            adapter.inetAddresses()
+                    .filter(address -> address instanceof Inet4Address
+                            && !address.isAnyLocalAddress()
+                            && !address.isLoopbackAddress()
+                            && !address.isLinkLocalAddress())
+                    .map(address -> new LocalAddress(address.getHostAddress(), adapter.getDisplayName()))
+                    .forEach(addresses::add);
+        }
+        addresses.sort(Comparator.comparing(LocalAddress::adapter).thenComparing(LocalAddress::ip));
+        return addresses;
+    }
+
+    private void showLocalAddresses(List<LocalAddress> addresses) {
+        String port = localListenPort > 0 ? Integer.toString(localListenPort) : "Chưa mở";
+        if (addresses.isEmpty()) {
+            JOptionPane.showMessageDialog(
+                    this, "Chưa tìm thấy địa chỉ IPv4.\nCổng LAN: " + port,
+                    "IP máy này", JOptionPane.INFORMATION_MESSAGE);
+            return;
+        }
+        var list = new JList<>(addresses.toArray(LocalAddress[]::new));
+        list.setSelectionMode(javax.swing.ListSelectionModel.SINGLE_SELECTION);
+        list.setSelectedIndex(0);
+        list.setVisibleRowCount(Math.min(addresses.size(), 6));
+        var content = new JPanel(new BorderLayout(0, 8));
+        content.add(new JLabel("Cổng LAN máy này: " + port), BorderLayout.NORTH);
+        content.add(new JScrollPane(list), BorderLayout.CENTER);
+        content.add(
+                new JLabel("Chọn IP thuộc cùng mạng với máy bên kia, ví dụ VMnet8 khi dùng VMware NAT."),
+                BorderLayout.SOUTH);
+        var options = new String[] {"Sao chép IP", "Đóng"};
+        int choice = JOptionPane.showOptionDialog(
+                this, content, "IP máy này", JOptionPane.DEFAULT_OPTION,
+                JOptionPane.PLAIN_MESSAGE, null, options, options[1]);
+        LocalAddress selected = list.getSelectedValue();
+        if (choice == 0 && selected != null) {
+            try {
+                Toolkit.getDefaultToolkit().getSystemClipboard().setContents(new StringSelection(selected.ip()), null);
+            } catch (IllegalStateException exception) {
+                JOptionPane.showMessageDialog(
+                        this, "Clipboard đang bận. Hãy nhập IP " + selected.ip() + " trên máy bên kia.");
+            }
+        }
+    }
+
+    private void showLocalAddressError() {
+        JOptionPane.showMessageDialog(
+                this, "Không đọc được địa chỉ IP. Vui lòng kiểm tra kết nối mạng.",
+                "IP máy này", JOptionPane.WARNING_MESSAGE);
+    }
+
+    private record LocalAddress(String ip, String adapter) {
+        @Override
+        public String toString() {
+            return ip + "  —  " + adapter;
+        }
+    }
+
     private static JPanel createHorizontalRow() {
         JPanel row = new JPanel();
         row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
@@ -512,7 +625,7 @@ public class DevicesPanel extends JPanel {
 
         if (!ValidationUtils.isValidHostOrIp(host)) {
             lblInputError.setText(
-                    "Lỗi: Địa chỉ IP hoặc Hostname không hợp lệ! (Ví dụ: 192.168.1.20 hoặc laptop.local)");
+                    "Lỗi: Hãy nhập địa chỉ IP hoặc tên máy hợp lệ của thiết bị bên kia.");
             return;
         }
         if (!ValidationUtils.isValidPort(portStr)) {

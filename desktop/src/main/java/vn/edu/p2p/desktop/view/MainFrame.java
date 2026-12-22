@@ -115,13 +115,13 @@ public class MainFrame extends JFrame {
         settingsPanel = new SettingsPanel();
 
         // Gắn các hành động giao diện (luôn kiểm tra backend READY và adapter != null)
+        dashboardPanel.setCanOfferFile(() -> adapter != null && adapter.canOfferFile(currentSession));
         dashboardPanel.setOnSendRequested(
                 file -> {
                     CoreApiAdapter currentAdapter = this.adapter;
                     if (backendState == BackendState.READY
                             && currentAdapter != null
-                            && currentSession != null
-                            && currentSession.isReadyToTransfer()) {
+                            && currentAdapter.canOfferFile(currentSession)) {
                         currentAdapter.offerFile(currentSession.sessionId(), file);
                         navigateToTab(SidebarPanel.TAB_TRANSFERS);
                     }
@@ -186,6 +186,27 @@ public class MainFrame extends JFrame {
                         currentAdapter.cancelTransfer(transferId);
                     }
                 });
+
+        transfersPanel.setOnResumeRequested(() -> {
+            CoreApiAdapter currentAdapter = adapter;
+            if (currentAdapter == null || currentAdapter.resumableFileName(currentSession).isEmpty()) {
+                refreshResumeButton();
+                return;
+            }
+            currentAdapter.resumeTransfer("").whenComplete((ignored, failure) ->
+                    SwingUtilities.invokeLater(() -> {
+                        if (resourcesClosed.get()) {
+                            return;
+                        }
+                        refreshResumeButton();
+                        if (failure != null) {
+                            Throwable reason = failure instanceof java.util.concurrent.CompletionException
+                                    && failure.getCause() != null ? failure.getCause() : failure;
+                            JOptionPane.showMessageDialog(this, reason.getMessage(),
+                                    "Không thể tiếp tục gửi", JOptionPane.WARNING_MESSAGE);
+                        }
+                    }));
+        });
 
         // Đóng toàn bộ tài nguyên backend và background worker khi người dùng đóng cửa sổ
         addWindowListener(
@@ -260,6 +281,7 @@ public class MainFrame extends JFrame {
         this.initializationError = "";
 
         int listenPort = realAdapter.getListenPort();
+        devicesPanel.setLocalListenPort(listenPort);
         String localFingerprint = realAdapter.getLocalFingerprint();
 
         securityPanel.setBackendReady(localFingerprint);
@@ -308,6 +330,7 @@ public class MainFrame extends JFrame {
         statusBarPanel.setEngineStatus("Lỗi khởi tạo: " + detail);
         statusBarPanel.setLocalInfo("LAN Port: Không khả dụng");
         dashboardPanel.setBackendFailed(detail);
+        devicesPanel.setLocalListenPort(0);
         devicesPanel.setNetworkEnabled(false, detail, true);
         securityPanel.setBackendFailed(detail);
         transfersPanel.resetToIdle();
@@ -470,12 +493,13 @@ public class MainFrame extends JFrame {
 
         this.currentSession = candidate;
         chatPanel.session(candidate);
+        refreshResumeButton();
         dashboardPanel.updateSessionState(currentSession);
         devicesPanel.updateSession(currentSession);
         securityPanel.updateSession(currentSession);
 
         if (currentSession.state() == SessionState.ERROR) {
-            headerPanel.setConnectionBadge("[ ✕ Lỗi kết nối / TLS ]", new Color(229, 87, 83));
+            headerPanel.setConnectionBadge("[ ✕ Lỗi phiên ]", new Color(229, 87, 83));
             String err =
                     (currentSession.errorMessage() != null && !currentSession.errorMessage().isBlank())
                             ? currentSession.errorMessage()
@@ -567,7 +591,14 @@ public class MainFrame extends JFrame {
         chatPanel.transfer(currentTransfer);
         dashboardPanel.updateTransferProgress(currentTransfer);
         transfersPanel.updateTransferProgress(currentTransfer);
+        refreshResumeButton();
         statusBarPanel.setNetworkSpeed("Tốc độ: " + currentTransfer.getFormattedSpeed());
+    }
+
+    private void refreshResumeButton() {
+        CoreApiAdapter currentAdapter = adapter;
+        transfersPanel.showResumeFile(currentAdapter == null
+                ? null : currentAdapter.resumableFileName(currentSession).orElse(null));
     }
 
     public SessionViewModel getCurrentSession() {

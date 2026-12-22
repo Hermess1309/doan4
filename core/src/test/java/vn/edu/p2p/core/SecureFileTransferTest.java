@@ -88,6 +88,125 @@ class SecureFileTransferTest {
         transfer(createSource("large.bin", 1024L * 1024 * 1024));
     }
 
+    @Test
+    void reusableClientFallsBackToSingleFileChatPeer() throws Exception {
+        Path source = directory.resolve("legacy-fallback.txt");
+        Path destination = directory.resolve("fallback-received.txt");
+        Files.writeString(source, "Legacy chat still works");
+        try (var listener = bob.listen(loopback(0), 5000, 10000);
+                var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var remote = workers.submit(() -> {
+                try (var session = listener.accept()) {
+                    session.verifyWithChat(session.info().sessionId(), alice.localFingerprint());
+                    assertFalse(session.supportsReusableTransfers());
+                    var offer = session.receiveOffer();
+                    return session.accept(offer.transferId(), destination, null);
+                }
+            });
+            try (var session = alice.connect(loopback(listener.port()), 3000, 10000)) {
+                session.verifyWithReusableTransfers(session.info().sessionId(), bob.localFingerprint());
+                assertFalse(session.supportsReusableTransfers());
+                assertTrue(session.chatSnapshot().available());
+                var sent = session.send(source, null);
+                assertEquals(sent.sha256(), remote.get(10, TimeUnit.SECONDS).sha256());
+                assertEquals(SessionInfo.State.CLOSED, session.info().state());
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void reconnectResumesVerifiedPrefixOrRejectsCorruptPrefix(boolean corruptPrefix) throws Exception {
+        Path source = createSource("resume-source.bin", FilePayloads.CHUNK_BYTES * 12L);
+        Path target = directory.resolve("resume-destination.bin");
+        try (var uploads = new ResumeStore(); var downloads = new ResumeStore();
+                var listener = bob.listen(loopback(0), 5000, 10000);
+                var workers = Executors.newVirtualThreadPerTaskExecutor()) {
+            var descriptor = new FilePayloads.Offer(
+                    UUID.randomUUID(), source.getFileName().toString(), Files.size(source), independentHash(source));
+            var interrupted = workers.submit(() -> {
+                try (var server = listener.accept()) {
+                    server.verifyWithResume(server.info().sessionId(), alice.localFingerprint(), 10000);
+                    var offer = server.receiveOffer();
+                    assertFalse(offer.resumeRequested());
+                    assertEquals(descriptor.id(), offer.transferId());
+                    assertThrows(IOException.class, () -> server.accept(offer.transferId(), target, downloads, null));
+                    return null;
+                }
+            });
+            var tcp = new Socket(InetAddress.getLoopbackAddress(), listener.port());
+            try (var raw = PeerTlsSession.prepare(tcp, rawAlice, PeerTlsSession.Role.CLIENT, 5000);
+                    var bytes = Files.newInputStream(source)) {
+                raw.verifyWithResume(raw.info().sessionId(), bob.localFingerprint());
+                write(raw, FilePayloads.offer(descriptor));
+                var acceptance = FrameCodec.read(raw.input()).orElseThrow();
+                assertEquals(MessageType.ACCEPT, acceptance.type());
+                assertEquals(descriptor.id(), FilePayloads.controlId(acceptance));
+                byte[] firstChunk = bytes.readNBytes(FilePayloads.CHUNK_BYTES);
+                write(raw, FilePayloads.chunk(new FilePayloads.Chunk(descriptor.id(), 0, firstChunk)));
+                // The fixture closes the first connection after exactly one complete chunk.
+                uploads.remember(new ResumeStore.Upload(source, bob.localFingerprint(), descriptor));
+            }
+            interrupted.get(10, TimeUnit.SECONDS);
+            assertFalse(Files.exists(target));
+            assertTrue(downloads.destination(bob.localFingerprint(), descriptor).isEmpty(), "Wrong peer cannot resume");
+            assertTrue(downloads.destination(alice.localFingerprint(),
+                    new FilePayloads.Offer(UUID.randomUUID(), descriptor.name(), descriptor.size(), descriptor.sha256()))
+                    .isEmpty(), "Unexpected UUID cannot resume");
+            Path partial;
+            try (var files = Files.list(directory)) {
+                partial = files.filter(path -> path.toString().endsWith(".part")).findFirst().orElseThrow();
+            }
+            long offset = Files.size(partial);
+            assertTrue(offset > 0 && offset < Files.size(source));
+            if (corruptPrefix) {
+                try (var file = FileChannel.open(partial, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+                    var first = ByteBuffer.allocate(1);
+                    assertEquals(1, file.read(first, 0));
+                    file.write(ByteBuffer.wrap(new byte[] {(byte) (first.array()[0] ^ 1)}), 0);
+                }
+            }
+
+            var receiving = workers.submit(() -> {
+                try (var server = listener.accept()) {
+                    server.verifyWithResume(server.info().sessionId(), alice.localFingerprint(), 10000);
+                    var offer = server.receiveOffer();
+                    assertTrue(offer.resumeRequested());
+                    assertEquals(descriptor.id(), offer.transferId());
+                    assertEquals(target, server.resumeDestination(offer, downloads).orElseThrow());
+                    if (corruptPrefix) {
+                        assertThrows(IOException.class, () -> server.accept(offer.transferId(), target, downloads, null));
+                    } else {
+                        server.accept(offer.transferId(), target, downloads, null);
+                    }
+                    return null;
+                }
+            });
+            try (var client = alice.connect(loopback(listener.port()), 3000, 10000)) {
+                client.verifyWithResume(client.info().sessionId(), bob.localFingerprint(), 10000);
+                if (corruptPrefix) {
+                    assertThrows(IOException.class, () -> client.resume(uploads, null));
+                } else {
+                    var first = new java.util.concurrent.atomic.AtomicLong(-1);
+                    client.resume(uploads, progress -> {
+                        if (progress.state() == TransferProgress.State.TRANSFERRING) {
+                            first.compareAndSet(-1, progress.bytesTransferred());
+                        }
+                    });
+                    assertEquals(offset, first.get());
+                    assertTrue(client.interruptedUploadSource(uploads).isEmpty());
+                }
+            }
+            receiving.get(10, TimeUnit.SECONDS);
+            if (corruptPrefix) {
+                assertFalse(Files.exists(target));
+            } else {
+                assertEquals(-1, Files.mismatch(source, target));
+            }
+            assertFalse(Files.exists(partial));
+        }
+    }
+
     private void transfer(Path source) throws Exception {
         Path destination = directory.resolve("chosen-by-receiver.bin");
         var sent = new ArrayList<TransferProgress>();

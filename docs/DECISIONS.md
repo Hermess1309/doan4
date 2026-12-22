@@ -103,3 +103,13 @@ M6 diff vượt mục tiêu mềm 500 dòng vì giới hạn tài nguyên/rate-l
 | C. Một TLS như A, thêm bộ phân luồng tối thiểu | Một lần pin, không đổi relay. ALPN cho phép giữ đường truyền tệp cũ. | Một reader, hàng đợi hữu hạn và khóa ghi công bằng theo frame. Phải kiểm thử thứ tự ACK, EOF, hủy và áp lực hàng đợi. |
 
 Chọn C. Chỉ bật bộ phân luồng sau khi hai đầu cùng chọn chat trong TLS đã xác thực. Giữ quy tắc một tệp mỗi phiên, kể cả việc đóng sau khi nhận, từ chối hoặc hủy tệp. Không tự gửi lại tin sang phiên mới. Thời gian hiển thị theo đồng hồ cục bộ, không tin metadata người gửi.
+
+### Desktop giữ phiên TLS sau khi hoàn tất một tệp
+
+Chọn ALPN p2p-chat/2 để hai đầu biết trước phiên hỗ trợ nhiều lượt. Bộ đọc phân riêng đề nghị tệp và các khung của lượt đang hoạt động. Các định dạng OFFER, ACCEPT, REJECT, CHUNK và COMPLETE được giữ nguyên. Từ chối đề nghị khi có lượt đang hoạt động để tránh hai tác vụ dùng chung luồng tệp. Các API cũ tiếp tục dùng chế độ một tệp mỗi phiên.
+
+Tách thời gian không hoạt động của phiên Desktop nhiều lượt khỏi thời gian chờ bắt tay. Desktop dùng 5 phút cho phiên nhiều lượt. Các bên dùng chế độ cũ tiếp tục dùng thời gian chờ tương thích.
+
+### M4 — Quyền sở hữu dữ liệu Resume
+
+ResumeStore của Core thuộc một ứng dụng Desktop và giữ tối đa một lượt gửi, một lượt nhận dở. API send/accept cũ giữ nguyên. Resume yêu cầu phiên TLS đã xác thực và thương lượng p2p-chat/3. Tái dùng dữ liệu khi vân tay, UUID, tên, kích thước và SHA-256 khớp. Kiểm tra tiền tố trước khi nối và toàn bộ nội dung trước khi công bố. Tệp tạm chỉ gắn với đường dẫn đích do người dùng chọn, được dọn khi đóng tiến trình bình thường hoặc thay checkpoint.

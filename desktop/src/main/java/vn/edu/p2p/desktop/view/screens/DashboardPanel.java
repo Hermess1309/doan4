@@ -45,6 +45,7 @@ public class DashboardPanel extends JPanel {
     private SessionViewModel currentSession = SessionViewModel.createDisconnected();
     private boolean backendReady = true;
     private java.util.function.Consumer<File> onSendRequested;
+    private java.util.function.BooleanSupplier canOfferFile = () -> true;
 
     public DashboardPanel() {
         setLayout(new BorderLayout(16, 16));
@@ -154,12 +155,18 @@ public class DashboardPanel extends JPanel {
         btnSend.addActionListener(e -> {
             if (currentSelectedFile != null && onSendRequested != null) {
                 onSendRequested.accept(currentSelectedFile);
+                updateSendButtonState();
             }
         });
     }
 
     public void setOnSendRequested(java.util.function.Consumer<File> onSendRequested) {
         this.onSendRequested = onSendRequested;
+    }
+
+    public void setCanOfferFile(java.util.function.BooleanSupplier canOfferFile) {
+        this.canOfferFile = canOfferFile;
+        updateSendButtonState();
     }
 
     public void setListeningPort(int port) {
@@ -282,6 +289,7 @@ public class DashboardPanel extends JPanel {
     }
 
     public void updateTransferProgress(TransferViewModel transfer) {
+        updateSendButtonState();
         if (transfer == null || transfer.state() == TransferViewModel.TransferState.IDLE) {
             lblTransferInfo.setText("Chưa có tác vụ truyền tải nào đang hoạt động");
             progressBar.setValue(0);
@@ -295,11 +303,13 @@ public class DashboardPanel extends JPanel {
     }
 
     private void updateSendButtonState() {
-        boolean canSend = backendReady
-                && currentSession.isReadyToTransfer()
-                && currentSelectedFile != null
-                && ValidationUtils.isValidReadableFile(currentSelectedFile);
-        btnSend.setEnabled(canSend);
+        boolean verified = backendReady && currentSession.isReadyToTransfer();
+        boolean mayOffer = verified && canOfferFile.getAsBoolean();
+        btnSend.setEnabled(mayOffer && currentSelectedFile != null
+                && ValidationUtils.isValidReadableFile(currentSelectedFile));
+        btnSend.setToolTipText(verified && !mayOffer
+                ? "Chờ lượt truyền hiện tại kết thúc. Với phiên tương thích cũ, hãy đổi bên kết nối để đổi hướng gửi."
+                : null);
     }
 
     private JPanel createCardPanel(String title) {

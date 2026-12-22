@@ -77,12 +77,36 @@ public final class PeerTlsSession implements AutoCloseable {
     }
 
     private static final String CHAT = "p2p-chat/1";
+    private static final String REUSABLE_CHAT = "p2p-chat/2";
+    private static final String RESUMABLE_CHAT = "p2p-chat/3";
+
+    public synchronized boolean resumeNegotiated() {
+        return state == TlsSessionInfo.State.VERIFIED && RESUMABLE_CHAT.equals(tls.getApplicationProtocol());
+    }
+
+    public synchronized boolean reusableTransfersNegotiated() {
+        return resumeNegotiated()
+                || (state == TlsSessionInfo.State.VERIFIED && REUSABLE_CHAT.equals(tls.getApplicationProtocol()));
+    }
 
     public synchronized boolean chatNegotiated() {
-        return state == TlsSessionInfo.State.VERIFIED && CHAT.equals(tls.getApplicationProtocol());
+        return reusableTransfersNegotiated()
+                || (state == TlsSessionInfo.State.VERIFIED && CHAT.equals(tls.getApplicationProtocol()));
     }
 
     public TlsSessionInfo verify(UUID sessionId, String trustedFingerprint, boolean offerChat) throws IOException {
+        return verify(sessionId, trustedFingerprint, offerChat ? new String[] {CHAT} : new String[0]);
+    }
+
+    public TlsSessionInfo verifyWithReusableTransfers(UUID sessionId, String trustedFingerprint) throws IOException {
+        return verify(sessionId, trustedFingerprint, new String[] {REUSABLE_CHAT, CHAT});
+    }
+
+    public TlsSessionInfo verifyWithResume(UUID sessionId, String trustedFingerprint) throws IOException {
+        return verify(sessionId, trustedFingerprint, new String[] {RESUMABLE_CHAT, REUSABLE_CHAT, CHAT});
+    }
+
+    private TlsSessionInfo verify(UUID sessionId, String trustedFingerprint, String[] applications) throws IOException {
         try {
             String pin = Fingerprint.canonical(trustedFingerprint);
             SSLSocket active;
@@ -101,9 +125,9 @@ public final class PeerTlsSession implements AutoCloseable {
                 if (role == Role.SERVER) {
                     tls.setNeedClientAuth(true);
                 }
-                if (offerChat) {
+                if (applications.length > 0) {
                     var parameters = tls.getSSLParameters();
-                    parameters.setApplicationProtocols(new String[] {CHAT});
+                    parameters.setApplicationProtocols(applications);
                     tls.setSSLParameters(parameters);
                 }
                 tls.setSoTimeout(timeoutMillis);

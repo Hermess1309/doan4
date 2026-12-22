@@ -8,6 +8,7 @@ import java.net.SocketTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
@@ -28,7 +29,9 @@ import javax.swing.SwingUtilities;
 import vn.edu.p2p.core.FileOffer;
 import vn.edu.p2p.core.PeerListener;
 import vn.edu.p2p.core.PeerNode;
+import vn.edu.p2p.core.ResumeStore;
 import vn.edu.p2p.core.SessionInfo;
+import vn.edu.p2p.core.TransferProgress;
 import vn.edu.p2p.core.TransferProgress.State;
 import vn.edu.p2p.core.TransferRejectedException;
 import vn.edu.p2p.core.TransferResult;
@@ -54,6 +57,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
     private static final int DEFAULT_LAN_PORT = 52001;
     private static final int ACCEPT_TIMEOUT_MS = 3000;
     private static final int IO_TIMEOUT_MS = 60000;
+    private static final int REUSABLE_IDLE_TIMEOUT_MS = 300_000;
     private static final int CONNECT_TIMEOUT_MS = 10000;
     private static final int RELAY_CONTROL_TIMEOUT_MS = 15000;
 
@@ -63,7 +67,14 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
             String remoteAddress,
             TransferSession session,
             boolean serverRole,
-            boolean relay) {}
+            boolean relay,
+            AtomicBoolean uploadStarted) {
+        ActiveSessionContext(
+                long generation, String sessionId, String remoteAddress, TransferSession session,
+                boolean serverRole, boolean relay) {
+            this(generation, sessionId, remoteAddress, session, serverRole, relay, new AtomicBoolean());
+        }
+    }
 
     private enum OperationPhase {
         PENDING,
@@ -219,6 +230,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
     private volatile PendingOperationContext activeOperation;
     private volatile PendingRelayContext activeRelayTicket;
     private volatile PendingOfferContext pendingIncomingOffer;
+    private final ResumeStore resumeStore = new ResumeStore();
     private volatile SessionViewModel currentSessionVm = SessionViewModel.createDisconnected();
     private volatile TransferViewModel currentTransferVm = TransferViewModel.createIdle();
 
@@ -838,7 +850,8 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
 
                     try {
                         SessionInfo verifiedInfo =
-                                ctx.session().verifyWithChat(UUID.fromString(ctx.sessionId()), canonicalPin);
+                                ctx.session().verifyWithResume(
+                                        UUID.fromString(ctx.sessionId()), canonicalPin, REUSABLE_IDLE_TIMEOUT_MS);
                         if (verifiedInfo.state() != SessionInfo.State.VERIFIED) {
                             throw new IOException("Bắt tay TLS không đạt trạng thái VERIFIED.");
                         }
@@ -861,7 +874,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                         ctx.generation());
                         dispatchSessionUpdate(ctx.generation(), verifiedVm);
 
-                        if (ctx.serverRole() && isCurrentContext(ctx)) {
+                        if ((ctx.serverRole() || ctx.session().supportsReusableTransfers()) && isCurrentContext(ctx)) {
                             startWaitingForOfferLoop(ctx);
                         }
 
@@ -916,6 +929,17 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                         ctx.generation());
                         dispatchTransferUpdate(ctx.generation(), offerVm);
 
+                        if (offer.resumeRequested()) {
+                            var resumeTarget = ctx.session().resumeDestination(offer, resumeStore);
+                            if (resumeTarget.isPresent()) {
+                                acceptTransfer(offer.transferId().toString(), resumeTarget.get().toFile());
+                            } else {
+                                rejectTransfer(offer.transferId().toString(),
+                                        "Không tìm thấy phần tệp nhận dở đã xác minh.");
+                            }
+                            return;
+                        }
+
                         SwingUtilities.invokeLater(
                                 () -> {
                                     if (!isCurrentContext(ctx)) {
@@ -955,7 +979,19 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
     }
 
     @Override
+    public boolean canOfferFile(SessionViewModel session) {
+        var ctx = chatContext(session);
+        return ctx != null && !ctx.uploadStarted().get()
+                && (ctx.session().supportsReusableTransfers() ? ctx.session().canStartFileTransfer() : !ctx.serverRole())
+                && ctx.session().info().state() == SessionInfo.State.VERIFIED;
+    }
+
+    @Override
     public CompletableFuture<String> offerFile(String sessionId, File file) {
+        return uploadFile(sessionId, file, false);
+    }
+
+    private CompletableFuture<String> uploadFile(String sessionId, File file, boolean resume) {
         if (file == null || !ValidationUtils.isValidReadableFile(file)) {
             return CompletableFuture.failedFuture(
                     new IllegalArgumentException("Tệp tin nguồn không hợp lệ hoặc không có quyền đọc."));
@@ -966,6 +1002,18 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
             return CompletableFuture.failedFuture(
                     new IllegalStateException(
                             "Phiên chưa đạt trạng thái SECURE_READY, không được phép truyền dữ liệu."));
+        }
+        if (!ctx.session().supportsReusableTransfers() && ctx.serverRole()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "Phiên này đang ở phía nhận. Hãy mở kết nối mới từ máy muốn gửi."));
+        }
+        if (ctx.session().supportsReusableTransfers() && !ctx.session().canStartFileTransfer()) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "Phiên đang có một lượt truyền tệp. Hãy đợi lượt đó kết thúc."));
+        }
+        if (!ctx.uploadStarted().compareAndSet(false, true)) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("Phiên này đã bắt đầu gửi một tệp."));
         }
 
         return supplyAsyncOnWorker(
@@ -984,11 +1032,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                     UUID[] capturedId = new UUID[1];
 
                     try {
-                        TransferResult result =
-                                ctx.session()
-                                        .send(
-                                                sourcePath,
-                                                progress -> {
+                        Consumer<TransferProgress> reportProgress = progress -> {
                                                     capturedId[0] = progress.transferId();
                                                     if (!isCurrentContext(ctx)) {
                                                         return;
@@ -1019,7 +1063,10 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                                                     ctx.sessionId(),
                                                                     ctx.generation());
                                                     dispatchTransferUpdate(ctx.generation(), vm);
-                                                });
+                        };
+                        TransferResult result = resume
+                                ? ctx.session().resume(resumeStore, reportProgress)
+                                : ctx.session().send(sourcePath, resumeStore, reportProgress);
 
                         if (isCurrentContext(ctx)) {
                             TransferViewModel completedVm =
@@ -1072,7 +1119,10 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         }
                         throw new CompletionException(e);
                     } finally {
-                        finishFile(ctx);
+                        ctx.uploadStarted().set(false);
+                        if (!refreshReusableSession(ctx)) {
+                            finishFile(ctx);
+                        }
                     }
                 });
     }
@@ -1112,9 +1162,12 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                     ? destinationPathOrDirectory.toPath().resolve(offer.fileName())
                                     : destinationPathOrDirectory.toPath();
 
-                    if (Files.exists(targetPath)) {
+                    if (Files.exists(targetPath) && !ctx.session().supportsReusableTransfers()) {
                         throw new IllegalArgumentException(
                                 "Tệp đích đã tồn tại trên đĩa. Không được phép ghi đè!");
+                    }
+                    if (!claimPendingOffer(ctx, offerCtx)) {
+                        throw new IllegalStateException("Đề nghị nhận tệp đã được xử lý.");
                     }
 
                     long totalBytes = offer.size();
@@ -1128,6 +1181,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                         .accept(
                                                 offer.transferId(),
                                                 targetPath,
+                                                resumeStore,
                                                 progress -> {
                                                     if (!isCurrentContext(ctx)) {
                                                         return;
@@ -1193,7 +1247,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         }
                         throw new CompletionException(e);
                     } finally {
-                        finishFile(ctx);
+                        finishIncomingFile(ctx);
                     }
                 });
     }
@@ -1212,15 +1266,15 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         return;
                     }
                     FileOffer offer = offerCtx.offer();
+                    if (!offer.transferId().toString().equals(transferId) || !claimPendingOffer(ctx, offerCtx)) {
+                        return;
+                    }
                     try {
-                        if (offer.transferId().toString().equals(transferId)) {
-                            ctx.session().reject(offer.transferId());
-                        }
-                    } catch (IOException ignored) {
+                        ctx.session().reject(offer.transferId());
+                    } catch (IOException failure) {
+                        throw new CompletionException(failure);
                     } finally {
-                        boolean stillCurrent = isCurrentContext(ctx);
-                        finishFile(ctx);
-                        if (stillCurrent) {
+                        if (isCurrentContext(ctx)) {
                             TransferViewModel rejectedVm =
                                     new TransferViewModel(
                                             transferId,
@@ -1235,6 +1289,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                                             ctx.generation());
                             dispatchTransferUpdate(ctx.generation(), rejectedVm);
                         }
+                        finishIncomingFile(ctx);
                     }
                 });
     }
@@ -1251,9 +1306,12 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
                         return;
                     }
                     TransferViewModel previous = currentTransferVm;
-                    if (previous != null
-                            && previous.sessionGeneration() > 0
-                            && previous.sessionGeneration() != ctx.generation()) {
+                    if (previous == null || !Objects.equals(transferId, previous.transferId())
+                            || previous.sessionGeneration() != ctx.generation()
+                            || switch (previous.state()) {
+                                case HASHING, OFFERED, TRANSFERRING, VERIFYING_FILE -> false;
+                                default -> true;
+                            }) {
                         return;
                     }
                     long gen = ctx.generation();
@@ -1276,10 +1334,28 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
     }
 
     @Override
+    public Optional<String> resumableFileName(SessionViewModel session) {
+        if (!canOfferFile(session)) {
+            return Optional.empty();
+        }
+        var ctx = chatContext(session);
+        return ctx == null ? Optional.empty()
+                : ctx.session().interruptedUploadSource(resumeStore).map(path -> path.getFileName().toString());
+    }
+
+    @Override
     public CompletableFuture<Void> resumeTransfer(String transferId) {
-        return CompletableFuture.failedFuture(
-                new UnsupportedOperationException(
-                        "Tính năng Resume chưa được hỗ trợ tại phiên bản Core hiện tại (theo docs/CORE_API.md)."));
+        var view = currentSessionVm;
+        if (!canOfferFile(view)) {
+            return CompletableFuture.failedFuture(new IllegalStateException(
+                    "Cần kết nối và xác minh lại đúng thiết bị để tiếp tục."));
+        }
+        var ctx = chatContext(view);
+        var source = ctx == null ? Optional.<Path>empty() : ctx.session().interruptedUploadSource(resumeStore);
+        if (source.isEmpty()) {
+            return CompletableFuture.failedFuture(new IllegalStateException("Không có tệp dở của thiết bị này."));
+        }
+        return uploadFile(ctx.sessionId(), source.orElseThrow().toFile(), true).thenAccept(id -> {});
     }
 
     @Override
@@ -1338,6 +1414,7 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
             }
         }
         workerPool.shutdownNow();
+        resumeStore.close();
         try {
             workerPool.awaitTermination(2, TimeUnit.SECONDS);
         } catch (InterruptedException e) {
@@ -1806,6 +1883,37 @@ public class RealCoreApiAdapter implements CoreApiAdapter {
         }
         PendingRelayContext current = this.activeRelayTicket;
         return current == relayCtx && activeGeneration.get() == relayCtx.generation;
+    }
+
+    private boolean claimPendingOffer(ActiveSessionContext ctx, PendingOfferContext offer) {
+        synchronized (sessionLock) {
+            if (!isCurrentContext(ctx) || pendingIncomingOffer != offer) {
+                return false;
+            }
+            pendingIncomingOffer = null;
+            return true;
+        }
+    }
+
+    private boolean refreshReusableSession(ActiveSessionContext ctx) {
+        if (!ctx.session().supportsReusableTransfers()
+                || ctx.session().info().state() != SessionInfo.State.VERIFIED) {
+            return false;
+        }
+        synchronized (sessionLock) {
+            if (isCurrentContext(ctx)) {
+                dispatchSessionUpdate(ctx.generation(), currentSessionVm);
+            }
+        }
+        return true;
+    }
+
+    private void finishIncomingFile(ActiveSessionContext ctx) {
+        if (!refreshReusableSession(ctx)) {
+            finishFile(ctx);
+        } else if (isCurrentContext(ctx)) {
+            startWaitingForOfferLoop(ctx);
+        }
     }
 
     private void finishFile(ActiveSessionContext ctx) {

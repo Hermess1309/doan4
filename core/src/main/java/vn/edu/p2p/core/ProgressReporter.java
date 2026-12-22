@@ -9,6 +9,7 @@ final class ProgressReporter {
     private final TransferProgress.Direction direction;
     private final Consumer<TransferProgress> callback;
     private long lastNotification;
+    private TransferProgress.State lastState;
 
     ProgressReporter(UUID id, long total, TransferProgress.Direction direction, Consumer<TransferProgress> callback) {
         this.id = id;
@@ -19,11 +20,12 @@ final class ProgressReporter {
 
     void update(TransferProgress.State state, long bytes) {
         long now = System.nanoTime();
-        if (state == TransferProgress.State.TRANSFERRING && bytes != 0 && bytes != total
+        if (state == lastState && state == TransferProgress.State.TRANSFERRING && bytes != 0 && bytes != total
                 && now - lastNotification < 100_000_000L) {
             return;
         }
         lastNotification = now;
+        lastState = state;
         if (callback != null) {
             try {
                 callback.accept(new TransferProgress(id, direction, state, bytes, total));

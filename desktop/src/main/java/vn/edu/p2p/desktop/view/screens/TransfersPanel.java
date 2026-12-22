@@ -38,6 +38,7 @@ public class TransfersPanel extends JPanel {
 
     private TransferViewModel currentTransfer = TransferViewModel.createIdle();
     private java.util.function.Consumer<String> onCancelRequested;
+    private Runnable onResumeRequested;
 
     public TransfersPanel() {
         setLayout(new BorderLayout(16, 16));
@@ -156,7 +157,7 @@ public class TransfersPanel extends JPanel {
         btnCancel = new JButton("Hủy truyền");
         btnCancel.setEnabled(false); // Disabled khi chưa có backend thật
         btnResume = new JButton("Tiếp tục (Resume)");
-        btnResume.setEnabled(false); // Disabled khi chưa có backend M4
+        showResumeFile(null);
         btnOpenFolder = new JButton("Mở thư mục đích");
         btnOpenFolder.setEnabled(false);
 
@@ -176,6 +177,13 @@ public class TransfersPanel extends JPanel {
             }
         });
 
+        btnResume.addActionListener(e -> {
+            if (btnResume.isEnabled() && onResumeRequested != null) {
+                btnResume.setEnabled(false);
+                onResumeRequested.run();
+            }
+        });
+
         btnOpenFolder.addActionListener(e -> {
             try {
                 String downloadDir = vn.edu.p2p.desktop.model.AppSettings.getDownloadDirectory();
@@ -187,6 +195,17 @@ public class TransfersPanel extends JPanel {
                 System.err.println("Không thể mở thư mục: " + ex.getMessage());
             }
         });
+    }
+
+    public void setOnResumeRequested(Runnable onResumeRequested) {
+        this.onResumeRequested = onResumeRequested;
+    }
+
+    public void showResumeFile(String name) {
+        btnResume.setEnabled(name != null);
+        btnResume.setToolTipText(name == null
+                ? "Trên máy gửi, hãy kết nối lại và xác minh đúng thiết bị để tiếp tục."
+                : "Tiếp tục tệp " + name + " từ phần đối tác đã nhận.");
     }
 
     public void setOnCancelRequested(java.util.function.Consumer<String> onCancelRequested) {
@@ -228,7 +247,7 @@ public class TransfersPanel extends JPanel {
         boolean isCompleted = transfer.state() == TransferViewModel.TransferState.COMPLETED;
 
         btnCancel.setEnabled(isRunning);
-        btnResume.setEnabled(false); // Chưa hỗ trợ ở M3
+        if (isRunning) { btnResume.setEnabled(false); }
         btnOpenFolder.setEnabled(isCompleted);
     }
 

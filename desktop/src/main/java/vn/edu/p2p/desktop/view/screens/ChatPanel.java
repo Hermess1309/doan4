@@ -10,6 +10,7 @@ import java.awt.event.InputMethodEvent;
 import java.awt.event.InputMethodListener;
 import java.awt.event.KeyEvent;
 import java.nio.charset.StandardCharsets;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.LinkedHashMap;
@@ -20,6 +21,7 @@ import java.util.function.Supplier;
 import javax.swing.BorderFactory;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -36,13 +38,17 @@ import javax.swing.text.DocumentFilter;
 import vn.edu.p2p.core.ChatSnapshot;
 import vn.edu.p2p.desktop.adapter.CoreApiAdapter;
 import vn.edu.p2p.desktop.model.SessionViewModel;
+import vn.edu.p2p.desktop.model.TransferViewModel;
+import vn.edu.p2p.desktop.util.Formatters;
 import vn.edu.p2p.desktop.util.ThemeManager;
+import vn.edu.p2p.desktop.util.ValidationUtils;
 
 /** Coalesced snapshots avoid posting an EDT event per incoming frame or ACK. */
 public final class ChatPanel extends JPanel {
     private static final DateTimeFormatter CLOCK =
             DateTimeFormatter.ofPattern("HH:mm:ss").withZone(ZoneId.systemDefault());
     private static final String HINT = "Enter để gửi  ·  Shift + Enter để xuống dòng";
+    private static final int MAX_FILE_NOTICES = 100;
     private final Supplier<CoreApiAdapter> backend;
     private final LongConsumer unread;
     private final Timer timer = new Timer(150, e -> refresh());
@@ -52,11 +58,13 @@ public final class ChatPanel extends JPanel {
     private final JLabel hint = new JLabel(HINT);
     private final JButton connect = new JButton("Thiết bị & Mạng");
     private final JButton send = new JButton("Gửi");
+    private final JButton sendFile = new JButton("Gửi tệp");
     private final JButton latest = new JButton("↓ Tin mới");
     private final JTextArea input = new JTextArea(3, 18);
     private final JPanel rows = new JPanel();
     private final JScrollPane scroll = new JScrollPane(rows);
     private final LinkedHashMap<UUID, Bubble> bubbles = new LinkedHashMap<>();
+    private final LinkedHashMap<String, JPanel> fileNotices = new LinkedHashMap<>();
     private SessionViewModel session = SessionViewModel.createDisconnected();
     private ChatSnapshot previous;
     private long read;
@@ -64,6 +72,7 @@ public final class ChatPanel extends JPanel {
     private boolean active;
     private boolean negotiated;
     private boolean stopped;
+    private boolean choosingFile;
 
     public ChatPanel(Supplier<CoreApiAdapter> backend, LongConsumer unread, Runnable devices) {
         super(new BorderLayout(8, 10));
@@ -110,7 +119,11 @@ public final class ChatPanel extends JPanel {
         send.putClientProperty("JButton.buttonType", "default");
         composer.add(new JScrollPane(input));
         composer.add(send, BorderLayout.EAST);
-        var footer = new JPanel(new BorderLayout());
+        var footer = new JPanel(new BorderLayout(8, 0));
+        sendFile.setName("chatSendFile");
+        sendFile.setToolTipText("Chọn một tệp và gửi đề nghị cho đối tác trong phiên bảo mật này");
+        sendFile.addActionListener(e -> chooseAndSendFile());
+        footer.add(sendFile, BorderLayout.WEST);
         footer.add(hint);
         footer.add(latest, BorderLayout.EAST);
         composer.add(footer, BorderLayout.SOUTH);
@@ -185,8 +198,9 @@ public final class ChatPanel extends JPanel {
     public void session(SessionViewModel next) {
         if (!Objects.equals(session.sessionId(), next.sessionId())
                 || session.sessionGeneration() != next.sessionGeneration() || !next.isReadyToTransfer()) {
-            if (session.sessionGeneration() != next.sessionGeneration()) {
+            if (!sameSession(next) || !next.isReadyToTransfer()) {
                 progress.setText("");
+                clearFileNotices();
             }
             input.setText("");
             composing = false;
@@ -202,13 +216,116 @@ public final class ChatPanel extends JPanel {
         refresh();
     }
 
-    public void transfer(vn.edu.p2p.desktop.model.TransferViewModel value) {
+    private boolean sameSession(SessionViewModel expected) {
+        return Objects.equals(session.sessionId(), expected.sessionId())
+                && session.sessionGeneration() == expected.sessionGeneration();
+    }
+
+    private void clearFileNotices() {
+        fileNotices.values().forEach(rows::remove);
+        fileNotices.clear();
+    }
+
+    public void transfer(TransferViewModel value) {
+        if (!session.isReadyToTransfer()
+                || value.sessionGeneration() != session.sessionGeneration()
+                || !session.sessionId().equals(value.sessionId())) {
+            return;
+        }
         progress.setText(switch (value.state()) {
+            case OFFERED -> value.direction() == TransferViewModel.TransferDirection.UPLOAD
+                    ? "Đang chờ đối tác nhận tệp" : "Có đề nghị nhận tệp";
             case TRANSFERRING -> "Đang truyền tệp   ·   " + value.getFormattedSizeProgress()
                     + "   ·   " + value.getProgressPercentage() + "%";
-            case COMPLETED -> "Truyền tệp hoàn tất   ·   Đã kiểm tra SHA-256";
+            case FAILED -> "Không truyền được tệp.";
+            case REJECTED -> "Đề nghị truyền tệp đã bị từ chối.";
+            case CANCELLED -> "Đã hủy truyền tệp.";
             default -> "";
         });
+        updateFileButton(backend.get());
+
+        if (value.state() == TransferViewModel.TransferState.COMPLETED
+                && !value.transferId().isBlank() && !fileNotices.containsKey(value.transferId())) {
+            refresh(); // Render any messages received up to this point before adding the completion row.
+            if (active) {
+                appendFileNotice(value);
+            }
+        }
+    }
+
+    private void appendFileNotice(TransferViewModel value) {
+        boolean follow = atBottom();
+        String verb = value.direction() == TransferViewModel.TransferDirection.UPLOAD ? "Đã gửi " : "Đã nhận ";
+        String name = value.fileName();
+        if (name.codePointCount(0, name.length()) > 48) {
+            name = name.substring(0, name.offsetByCodePoints(0, 47)) + "…";
+        }
+        var label = new JLabel("✓ " + verb + name + "  ·  "
+                + Formatters.formatBytes(value.totalBytes()) + "  ·  " + CLOCK.format(Instant.now()), JLabel.CENTER);
+        label.setName("chatFileNotice");
+        label.putClientProperty("html.disable", Boolean.TRUE);
+        label.setFont(label.getFont().deriveFont(11f));
+        var row = new JPanel(new BorderLayout());
+        row.setBorder(BorderFactory.createEmptyBorder(5, 10, 5, 10));
+        row.add(label);
+        int height = row.getPreferredSize().height;
+        row.setPreferredSize(new Dimension(1, height));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        rows.add(row);
+        fileNotices.put(value.transferId(), row);
+        if (fileNotices.size() > MAX_FILE_NOTICES) {
+            rows.remove(fileNotices.pollFirstEntry().getValue());
+        }
+        empty.setVisible(false);
+        latest.setVisible(!follow);
+        rows.revalidate();
+        scroll.validate();
+        if (follow) {
+            bottom();
+        }
+    }
+
+    private void updateFileButton(CoreApiAdapter api) {
+        sendFile.setEnabled(active && !stopped && !choosingFile && api != null && api.canOfferFile(session));
+    }
+
+    private void chooseAndSendFile() {
+        var api = backend.get();
+        if (api == null || !sendFile.isEnabled() || !api.canOfferFile(session)) {
+            return;
+        }
+        var sessionAtSelection = session;
+        var chooser = new JFileChooser();
+        chooser.setDialogTitle("Chọn tệp để gửi cho đối tác");
+        choosingFile = true;
+        updateFileButton(api);
+        try {
+            if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+                return;
+            }
+            var file = chooser.getSelectedFile();
+            if (!sameSession(sessionAtSelection) || backend.get() != api || !api.canOfferFile(session)) {
+                progress.setText("Phiên đã thay đổi hoặc đang bận. Hãy chọn lại tệp khi sẵn sàng.");
+                return;
+            }
+            if (!ValidationUtils.isValidReadableFile(file)) {
+                progress.setText("Không đọc được tệp đã chọn.");
+                return;
+            }
+            progress.setText("Đang gửi đề nghị nhận tệp…");
+            api.offerFile(sessionAtSelection.sessionId(), file).whenComplete((id, failure) ->
+                    SwingUtilities.invokeLater(() -> {
+                        if (!stopped && sameSession(sessionAtSelection) && backend.get() == api) {
+                            if (failure != null) {
+                                progress.setText("Tệp chưa được gửi thành công. Kiểm tra trạng thái truyền.");
+                            }
+                            refresh();
+                        }
+                    }));
+        } finally {
+            choosingFile = false;
+            refresh();
+        }
     }
 
     private void validateDraft() {
@@ -241,11 +358,12 @@ public final class ChatPanel extends JPanel {
             read = view.received();
         }
         unread.accept(Math.max(0, view.received() - read));
+        active = view.available();
+        updateFileButton(api);
         if (previous == view) {
             return;
         }
         previous = view;
-        active = view.available();
         negotiated |= active;
         input.setEnabled(active);
         connect.setVisible(!active);
@@ -259,6 +377,7 @@ public final class ChatPanel extends JPanel {
             empty.setVisible(true);
             rows.removeAll();
             bubbles.clear();
+            fileNotices.clear();
             input.setText("");
             latest.setVisible(false);
         } else {
@@ -266,7 +385,7 @@ public final class ChatPanel extends JPanel {
             peer.setText(route
                     + "   ·   TLS 1.3   ·   Đã xác minh vân tay");
             empty.setText("Tin nhắn được mã hóa đầu cuối và chỉ lưu trong phiên này.");
-            empty.setVisible(view.entries().isEmpty());
+            empty.setVisible(view.entries().isEmpty() && fileNotices.isEmpty());
             render(view);
         }
         revalidate();
@@ -307,7 +426,7 @@ public final class ChatPanel extends JPanel {
 
     private boolean atBottom() {
         var bar = scroll.getVerticalScrollBar();
-        return bubbles.isEmpty() || bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28;
+        return rows.getComponentCount() == 0 || bar.getMaximum() - bar.getVisibleAmount() - bar.getValue() < 28;
     }
 
     private void bottom() {
