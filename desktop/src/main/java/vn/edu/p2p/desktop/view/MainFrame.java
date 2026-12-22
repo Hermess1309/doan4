@@ -260,6 +260,7 @@ public class MainFrame extends JFrame {
         this.initializationError = "";
 
         int listenPort = realAdapter.getListenPort();
+        devicesPanel.setLocalListenPort(listenPort);
         String localFingerprint = realAdapter.getLocalFingerprint();
 
         securityPanel.setBackendReady(localFingerprint);
@@ -308,6 +309,7 @@ public class MainFrame extends JFrame {
         statusBarPanel.setEngineStatus("Lỗi khởi tạo: " + detail);
         statusBarPanel.setLocalInfo("LAN Port: Không khả dụng");
         dashboardPanel.setBackendFailed(detail);
+        devicesPanel.setLocalListenPort(0);
         devicesPanel.setNetworkEnabled(false, detail, true);
         securityPanel.setBackendFailed(detail);
         transfersPanel.resetToIdle();
@@ -475,7 +477,7 @@ public class MainFrame extends JFrame {
         securityPanel.updateSession(currentSession);
 
         if (currentSession.state() == SessionState.ERROR) {
-            headerPanel.setConnectionBadge("[ ✕ Lỗi kết nối / TLS ]", new Color(229, 87, 83));
+            headerPanel.setConnectionBadge("[ ✕ Lỗi phiên ]", new Color(229, 87, 83));
             String err =
                     (currentSession.errorMessage() != null && !currentSession.errorMessage().isBlank())
                             ? currentSession.errorMessage()
